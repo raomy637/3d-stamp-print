@@ -507,10 +507,15 @@ def command_collect(args) -> None:
         source = model_source / name
         if not source.is_file():
             continue
-        target = (record_dir if name in PET_RECORD_MODELS else model_dir) / name
+        # 加前缀：base.stl -> <item>_base.stl（切片器里不重名）
+        stem = f"{item['item']}_{name}" if args.prefix_models else name
+        target = (record_dir if name in PET_RECORD_MODELS else model_dir) / stem
         if target.exists():
             die(f"target already exists: {target}")
-        shutil.copy2(source, target)
+        if args.move_models:
+            shutil.move(str(source), str(target))   # 移动而不是复制：同一份文件不留两份
+        else:
+            shutil.copy2(source, target)
         relative = target.relative_to(base).as_posix()
         (records if target.parent == record_dir else models).append(relative)
 
@@ -739,6 +744,10 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--source-dir", help="pet-relief: single directory with STLs and records")
     collect.add_argument("--model-dir", help="stamp: print/jobs/<job> with base.stl/cutter.stl/plate.stl")
     collect.add_argument("--record-dir", help="stamp: out/<job> with report/preview")
+    collect.add_argument("--prefix-models", action="store_true",
+                         help="STL 落地改名 <item>_base.stl / _cutter.stl / _plate.stl")
+    collect.add_argument("--move-models", action="store_true",
+                         help="移动 STL 而不是复制（省一份重复拷贝）")
     collect.set_defaults(func=command_collect)
 
     migrate_plan = commands.add_parser("migrate-plan", help="dry-run migration report")
