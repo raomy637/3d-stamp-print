@@ -27,7 +27,10 @@ import argparse
 import json
 import math
 import os
+import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -466,6 +469,198 @@ def mask_to_geometry(mask: np.ndarray) -> MultiPolygon:
 
 
 # --------------------------------------------------------------------------- #
+# 4b. 矢量化引擎 B：potrace（直线保直 + 曲线平滑，不走骨架重绘）
+# --------------------------------------------------------------------------- #
+# 为什么要它：mask_to_geometry 逐像素描边，直边会被像素台阶带出锯齿；自研贝塞尔
+# 拟合又只有"曲线"一种表达，直边必然被抹成缓弯（字母 E/T 最明显）。potrace 的
+# 判定是"这一串点能不能用一条直线带过"，不满足才升级成曲线，所以直边真直、圆弧
+# 真圆，且不改变线宽（它只是同一块黑白区域的外轮廓，不做骨架重建）。
+POTRACE_STAT = {"engine": "contour", "bin": "", "paths": 0, "lines": 0, "curves": 0,
+                "points": 0, "turdsize_px2": 0}
+
+_PT_TOK = re.compile(r"([MLCZmlcz])|(-?\d*\.?\d+(?:[eE][-+]?\d+)?)")
+
+
+def potrace_bin(explicit: str | None = None) -> Path:
+    """定位 potrace.exe：显式参数 > 环境变量 POTRACE_BIN > 仓库 tools/potrace。"""
+    cands = [explicit, os.environ.get("POTRACE_BIN"),
+             Path(__file__).resolve().parent.parent / "tools" / "potrace" / "potrace.exe"]
+    for c in cands:
+        if not c:
+            continue
+        p = Path(c)
+        if p.is_file():
+            return p
+        if p.is_dir() and (p / "potrace.exe").is_file():
+            return p / "potrace.exe"
+    raise FileNotFoundError(
+        "找不到 potrace.exe：放到 tools\\potrace\\potrace.exe，或用 --potrace-bin 指定"
+        "（下载 https://potrace.sourceforge.net/download/1.16/potrace-1.16.win64.zip）")
+
+
+def _flatten_cubic(p0, p1, p2, p3, tol, depth=0):
+    """三次贝塞尔按弦高 tol（像素）自适应细分，返回不含起点的一段点。"""
+    d = p3 - p0
+    L = float(np.linalg.norm(d))
+    if L < 1e-12:
+        dev = max(float(np.linalg.norm(p1 - p0)), float(np.linalg.norm(p2 - p0)))
+    else:
+        n = np.array([-d[1], d[0]]) / L
+        dev = max(abs(float(np.dot(p1 - p0, n))), abs(float(np.dot(p2 - p0, n))))
+    if dev <= tol or depth >= 12:
+        return [p3]
+    p01, p12, p23 = (p0 + p1) / 2, (p1 + p2) / 2, (p2 + p3) / 2
+    p012, p123 = (p01 + p12) / 2, (p12 + p23) / 2
+    mid = (p012 + p123) / 2
+    out = _flatten_cubic(p0, p01, p012, mid, tol, depth + 1)
+    out += _flatten_cubic(mid, p123, p23, p3, tol, depth + 1)
+    return out
+
+
+def parse_potrace_svg(text: str, chord_px: float):
+    """potrace 把全部子路径塞进同一个 <path>，必须按 M/Z 切成独立环。
+
+    坐标系：potrace 的 <g> 形如 translate(0,H) scale(0.1,-0.1)，路径数据里的 y 是
+    「自下往上」，正好等于模型坐标（mask_to_geometry 里 y=-row 的结果），所以只取
+    缩放比例、不做 y 翻转；平移量是常数，后面统一按包围盒居中，可忽略。
+    """
+    scale = 0.1
+    m = re.search(r"scale\(([-\d.]+)\s*,\s*([-\d.]+)\)", text)
+    if m:
+        scale = abs(float(m.group(1)))
+
+    subs = []
+    for d in re.findall(r'<path[^>]*\sd="([^"]+)"', text):
+        cur = start = None
+        cmd = None
+        nums: list[float] = []
+        pts: list = []
+
+        def close_sub():
+            nonlocal pts
+            if len(pts) >= 3:
+                subs.append(np.asarray(pts, dtype=float))
+            pts = []
+
+        def flush(c, ns):
+            nonlocal cur, start, pts
+            if c is None or not ns:
+                return
+            cu, rel = c.upper(), c.islower()
+            base = cur if cur is not None else np.zeros(2)
+            k = 0
+            if cu == "M":
+                close_sub()
+                p = base + np.array(ns[0:2]) if rel else np.array(ns[0:2])
+                cur = start = p
+                pts = [p]
+                base, k, cu = cur, 2, "L"      # 后续坐标对按 lineto
+            while k + 2 <= len(ns):
+                if cu == "L":
+                    p = base + np.array(ns[k:k + 2]) if rel else np.array(ns[k:k + 2])
+                    cur, base = p, p
+                    pts.append(p)
+                    k += 2
+                elif cu == "C" and k + 6 <= len(ns):
+                    p1 = base + np.array(ns[k:k + 2]) if rel else np.array(ns[k:k + 2])
+                    p2 = base + np.array(ns[k + 2:k + 4]) if rel else np.array(ns[k + 2:k + 4])
+                    p3 = base + np.array(ns[k + 4:k + 6]) if rel else np.array(ns[k + 4:k + 6])
+                    if cur is not None:
+                        pts.extend(_flatten_cubic(cur, p1, p2, p3, chord_px))
+                    cur, base = p3, p3
+                    k += 6
+                else:
+                    break
+
+        for mm in _PT_TOK.finditer(d):
+            tok = mm.group(0)
+            if mm.group(1):
+                if cmd is not None:
+                    flush(cmd, nums)
+                if tok in "Zz":
+                    close_sub()
+                    cur = start
+                    cmd, nums = None, []
+                else:
+                    cmd, nums = tok, []
+            else:
+                nums.append(float(tok))
+        flush(cmd, nums)
+        close_sub()
+
+    return [s * scale for s in subs]
+
+
+def mask_to_geometry_potrace(mask: np.ndarray, mm_per_px: float,
+                             alpha: float = 1.0, opt_tol: float = 0.2,
+                             chord_mm: float = 0.002, turd_mm2: float = 0.4,
+                             bin_path: str | None = None) -> MultiPolygon:
+    """掩码 -> potrace -> 多边形（像素坐标，y 向上）。孔洞层级按包含关系定。"""
+    bmp_w = Path(tempfile.mkdtemp(prefix="potrace_"))
+    bmp, svg = bmp_w / "in.bmp", bmp_w / "out.svg"
+    Image.fromarray(np.where(mask, 0, 255).astype(np.uint8), mode="L").save(bmp)
+
+    turd = max(2, int(round(turd_mm2 / (mm_per_px ** 2))))
+    exe = potrace_bin(bin_path)
+    cmd = [str(exe), "-b", "svg", "-a", f"{alpha}", "-O", f"{opt_tol}",
+           "-t", str(turd), "-o", str(svg), str(bmp)]
+    r = subprocess.run(cmd, capture_output=True, text=True,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    if r.returncode != 0 or not svg.is_file():
+        raise RuntimeError(f"potrace 失败 rc={r.returncode}: {r.stderr[-400:]}")
+
+    paths = parse_potrace_svg(svg.read_text(encoding="utf-8", errors="ignore"),
+                              max(chord_mm / mm_per_px, 1e-4))
+    first = not POTRACE_STAT.get("svg")           # 第一次调用是图案，后面是外框/挖空区
+    POTRACE_STAT.update({"engine": "potrace", "bin": str(exe), "turdsize_px2": turd,
+                         "calls": int(POTRACE_STAT.get("calls", 0)) + 1})
+    if first:
+        POTRACE_STAT.update({"paths": len(paths), "lines": sum(len(p) for p in paths),
+                             "svg": str(svg)})
+    log(f"  [i] potrace：{len(paths)} 个环 / "
+        f"alphamax {alpha} / opttol {opt_tol} / 弦高 {chord_mm}mm / turd {turd}px²")
+
+    rings = []
+    for pts in paths:
+        poly = Polygon(pts)
+        if not poly.is_valid:
+            poly = poly.buffer(0)
+        for g in getattr(poly, "geoms", [poly]):
+            if g.area >= 0.5:
+                rings.append(g)
+    if not rings:
+        return MultiPolygon()
+
+    # 与 mask_to_geometry 同一套孔洞判定：按面积降序 + representative_point 包含关系
+    rings.sort(key=lambda p: p.area, reverse=True)
+    n = len(rings)
+    depth, parent = [0] * n, [-1] * n
+    rep = [r.representative_point() for r in rings]
+    for j in range(n):
+        for i in range(j):
+            if rings[i].contains(rep[j]):
+                depth[j], parent[j] = depth[i] + 1, i
+
+    solids = []
+    for j in range(n):
+        if depth[j] % 2 != 0:
+            continue
+        holes = [np.asarray(rings[k].exterior.coords) for k in range(n)
+                 if depth[k] % 2 == 1 and parent[k] == j]
+        try:
+            poly = Polygon(np.asarray(rings[j].exterior.coords), holes)
+            if not poly.is_valid:
+                poly = poly.buffer(0)
+            if not poly.is_empty and poly.area > 0.5:
+                solids.append(poly)
+        except Exception as e:  # noqa: BLE001
+            log(f"  [!] 轮廓构造失败，跳过：{e}")
+
+    geom = unary_union(solids) if solids else MultiPolygon()
+    return MultiPolygon([geom]) if isinstance(geom, Polygon) else geom
+
+
+# --------------------------------------------------------------------------- #
 # 5. 变换
 # --------------------------------------------------------------------------- #
 
@@ -770,10 +965,15 @@ def write_svg(base, pattern, bounds, out_svg: Path):
     return out_svg
 
 
-def build_cutter(inner, wall=1.2, height=12.0, edge=0.4, edge_h=3.0,
-                 flange_w=4.0, flange_t=1.6, edge_mode="vertical",
+def build_cutter(inner, wall=1.6, height=12.0, edge=0.8, edge_h=3.0,
+                 flange_w=4.0, flange_t=2.0, edge_mode="vertical",
                  void=None, bridge=3.0):
     """边框（切模）：内腔固定不动，外表面向上收成刃口。
+
+    2026-12 定稿剖面（主流 cookie cutter 口径）：薄刃 + 厚身 + 厚唇边
+      刃口 0.8（最上 3mm，翻转后朝下切面团）→ 主体壁 1.6（4 条 0.42 墙，给刚性）
+      → 翼缘 4.0 宽 × 2.0 厚（贴床 + 手掌压的面）。
+    刃薄才切得干净，身厚才不软，两者靠 12mm 处那个台阶分开，互不牵制。
 
     打印朝向 = 翼缘贴床（z=0）、刃口在顶；打完翻过来就是
     刃口朝下切粘土、翼缘朝上可以手掌压。
@@ -953,7 +1153,8 @@ def write_manifest(job_dir: Path, job: str, report: dict, args,
           "只有 0.4 喷嘴时先加 `--min-stroke 0.9`。",
           "  墙数 × 线宽 ≥ 最大笔画（本单见 report.json 的 `wall_hint`）时，笔画内部没有可放填充的缝，即使填充被改回 15–25% 也不会蜂窝；"
           "100% 填充本身也能兜底，两者一起用。熨烫会把窄浮雕顶端熨平，实物上表现为「线条断开」，务必关掉。",
-          "- 边框：**翼缘贴床、刃口朝上**，4 墙 + 4mm brim，打完翻过来用（单壁 1.0 到底，不再是薄刃）。",
+          "- 边框：**翼缘贴床、刃口朝上**，主体 4 墙 + 4mm brim，打完翻过来用"
+          "（刃 0.8×3mm / 主体 1.6 / 翼缘 4×2：刃薄切得干净，身厚不软）。",
           "- 手柄：`print/standard/handle_straight.stl`（标准件，粘在底模背面中心；批量打 `handle_straight_x12.stl`）。", "",
           "> 总表（跨所有图案）看根目录 `PRINT.md`；切片细节看 `guides/printing.md`。"]
     (job_dir / "MANIFEST.md").write_text("\n".join(L) + "\n", encoding="utf-8")
@@ -1024,21 +1225,23 @@ def main(argv=None):
     # ---- 边框（独立切模）
     ap.add_argument("--no-cutter", action="store_true",
                     help="不出边框 STL（默认出，随便框跟底模分离）")
-    ap.add_argument("--cutter-wall", type=float, default=1.0,
-                    help="边框壁厚 mm（定稿单壁：主体与刃口同厚，默认 1.0）")
+    ap.add_argument("--cutter-wall", type=float, default=1.6,
+                    help="主体壁厚 mm（刃口后面那段的厚度；默认 1.6 = 0.4 喷嘴 4 条墙，"
+                         "刚性全靠它。行业口径 1.2–1.6，>1.5 只用于主体、不能当刃口）")
     ap.add_argument("--cutter-height", type=float, default=15.0,
                     help="边框总高 mm（含底部翼缘，默认 15 = 切割高度 1.5cm）")
-    ap.add_argument("--cutter-edge", type=float, default=1.0,
-                    help="刃口厚度 mm（翻转后朝下切粘土那面）；定稿与 --cutter-wall 同值 = 单壁，不外分薄刃")
+    ap.add_argument("--cutter-edge", type=float, default=0.8,
+                    help="刃口厚度 mm（翻转后朝下切面团那面）。默认 0.8 = 2 条墙，"
+                         "主流 0.6–1.0：越薄切得越干净，但要靠后面的主体壁撑住")
     ap.add_argument("--cutter-edge-h", type=float, default=3.0,
-                    help="刃口薄壁段高度 mm（该段整段都是 --cutter-edge 这么厚）")
+                    help="刃口薄壁段高度 mm（该段整段都是 --cutter-edge 这么厚，默认 3）")
     ap.add_argument("--cutter-edge-mode", choices=["vertical", "taper"], default="vertical",
                     help="刃口形态：vertical=外壁一次性收薄后垂直到底（默认，零斜面、侧面对比干净）；"
                          "taper=旧 8 段阶梯锥面（侧面有台阶，不推荐）")
     ap.add_argument("--cutter-flange-w", type=float, default=4.0,
                     help="底部翼缘外扩宽 mm（贴床防翘、翻过来当握边）")
-    ap.add_argument("--cutter-flange-t", type=float, default=1.6,
-                    help="翼缘厚度 mm")
+    ap.add_argument("--cutter-flange-t", type=float, default=2.0,
+                    help="翼缘厚度 mm（默认 2.0：主流取值，刚度主要来自这圈唇边）")
     ap.add_argument("--cutter-clearance", type=float, default=0.8,
                     help="底模相对边框内腔的内缩 mm（防粘壁/防卡，单边；FDM 实测 0.4 会卡，默认 0.8）")
     ap.add_argument("--scale", type=float, default=1.0, help="线稿放大倍数（补救低分辨率细线）")
@@ -1053,6 +1256,18 @@ def main(argv=None):
     ap.add_argument("--thr", type=float, default=None, help="手动二值阈值 0-255")
     ap.add_argument("--invert", action="store_true", help="反相（白线黑底）")
     ap.add_argument("--simplify", type=float, default=0.02, help="曲线简化容差 mm（默认 0.02）")
+    ap.add_argument("--vectorize", choices=["contour", "potrace"], default="contour",
+                    help="矢量化引擎：contour=逐像素描边（默认，直边有像素台阶）；\n"
+                         "potrace=直线保直+曲线平滑（直边真直、不改线宽，推荐配 --scale 4）")
+    ap.add_argument("--potrace-bin", default=None, help="potrace.exe 路径（默认 tools\\potrace）")
+    ap.add_argument("--potrace-alpha", type=float, default=1.0,
+                    help="-a alphamax：1.0 保 90° 角、只把其余平滑；1.334 最平滑、0 全折线")
+    ap.add_argument("--potrace-opt-tol", type=float, default=0.2,
+                    help="-O 曲线优化容差：越大段数越少越直（默认 0.2）")
+    ap.add_argument("--potrace-chord", type=float, default=0.002,
+                    help="贝塞尔细分弦高 mm（默认 0.002；要更高面数就 0.001）")
+    ap.add_argument("--potrace-turd", type=float, default=0.4,
+                    help="去掉小于该面积 mm² 的斑点（默认 0.4）")
     ap.add_argument("--no-preview", action="store_true")
     ap.add_argument("--svg", action="store_true", help="同时导出分层 SVG")
     ap.add_argument("--print-dir", default="print",
@@ -1132,8 +1347,19 @@ def main(argv=None):
             f"≥ 最大笔画 {stats['max']}mm）：笔画内部不留填充，蜂窝从切片层面消失")
 
     # ---- 4. 矢量化
-    pat = mask_to_geometry(pattern_mask)
-    base_raw = mask_to_geometry(base_mask) if base_mask is not None else None
+    _pt = dict(alpha=args.potrace_alpha, opt_tol=args.potrace_opt_tol,
+               chord_mm=args.potrace_chord, turd_mm2=args.potrace_turd,
+               bin_path=args.potrace_bin)
+
+    def vectorize(m):
+        if m is None:
+            return None
+        if args.vectorize == "potrace":
+            return mask_to_geometry_potrace(m, rough_mm_per_px, **_pt)
+        return mask_to_geometry(m)
+
+    pat = vectorize(pattern_mask)
+    base_raw = vectorize(base_mask) if base_mask is not None else None
     frame_info = {"mode": args.frame_regularize, "applied": False, "reason": "",
                   "detected": None, "petals_used": None, "area_change_pct": None}
     frame_m = None
@@ -1252,7 +1478,7 @@ def main(argv=None):
         if vmask.shape != mask.shape:
             log(f"[x] --void-mask 尺寸 {vmask.shape} 与 --input {mask.shape} 不一致")
             return 2
-        vraw = mask_to_geometry(vmask)
+        vraw = vectorize(vmask)
         if not vraw.is_empty:
             void_mm = place(vraw)
             if not cavity_mm.contains(void_mm):
@@ -1564,6 +1790,7 @@ def main(argv=None):
         "engine": args.engine,
         "engine_note": ("2D 轮廓交给 OpenSCAD/CGAL 挤出与布尔" if args.engine == "scad"
                         else "旧路径：shapely 2D 布尔 + trimesh/manifold 3D"),
+        "vectorize": dict(POTRACE_STAT) if args.vectorize == "potrace" else {"engine": "contour"},
         "scad_render_s": round(scad_seconds, 1) if scad_seconds else None,
         "size_mm": args.size,
         "size_semantics": "成品尺寸（分体模式下 = 边框内腔；底模再内缩 cutter_clearance）",
@@ -1605,6 +1832,12 @@ def main(argv=None):
                       max(bb[1][0], base_mm.bounds[2]), max(bb[1][1], base_mm.bounds[3])]
         svg = write_svg(base_mm, pat_mm, pos_bounds, job_dir / "lines.svg")
         log(f"  分层 SVG   : {svg}")
+        # potrace 原件（真正的贝塞尔+直线混合曲线）另存一份，给 Illustrator 编辑用
+        if POTRACE_STAT.get("svg") and Path(POTRACE_STAT["svg"]).is_file():
+            art = job_dir / "art_potrace.svg"
+            art.write_text(Path(POTRACE_STAT["svg"]).read_text(encoding="utf-8", errors="ignore"),
+                           encoding="utf-8")
+            log(f"  矢量原件   : {art}（potrace 贝塞尔/直线，可直接进 Illustrator）")
 
     if not args.no_preview:
         if cutter_info:
