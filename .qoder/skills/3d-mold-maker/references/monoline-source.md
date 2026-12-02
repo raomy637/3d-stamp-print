@@ -7,7 +7,8 @@
 | 路线 | 适用 | 源稿 | 切片 |
 |---|---|---|---|
 | SVG 矢量收缩（首选） | 客户/设计源是 SVG | `src/tools/svg_shrink.py` | 默认 2–3 墙 + Arachne |
-| 位图 → SVG 封顶 + 花瓣等径（**位图首选**） | 只有 PNG/JPG，且要「线宽统一上限 + 外框花瓣一样大」 | `src/tools/raster_to_svg.py` | 默认 2–3 墙 + Arachne |
+| 位图 → 矢量化（**位图首选**，保线宽 + 真平滑） | 只有 PNG/JPG，要求「保留原稿线宽、只做平滑」 | `stamp_pipeline.py --vectorize potrace`（见 `vectorize-potrace.md`） | 按线宽原样选 |
+| 位图 → SVG 封顶 + 花瓣等径 | 只有 PNG/JPG，且客户明确要求「线宽封顶/变细」 | `src/tools/raster_to_svg.py` | 默认 2–3 墙 + Arachne |
 | SVG 范围压缩 | SVG、线宽本来不等、要保比例 | `src/tools/svg_shrink.py --min-mm/--max-mm` | 默认 2–3 墙 + Arachne |
 | 位图代码归一 | 只有 PNG/JPG、只要整体变细 | `src/tools/monoline_normalize.py` | 默认 2–3 墙 + Arachne |
 | 粗线存量 | 已有订单、粗字重源稿 | 不动 | 100% 填充 + 8 墙（0.4 喷嘴）+ Arachne + 顶壳 6，熨烫关 |
@@ -19,7 +20,7 @@
 ```text
 .venv\Scripts\python.exe src\tools\raster_to_svg.py --input 原图.png ^
   --out-svg 图_1mm.svg --out-png 图_1mm.png --report 图_1mm.json ^
-  --size 101.6 --cap-mm 1.0 --frame-mm 1.5 --px 3000
+  --size 101.6 --cap-mm 1.0 --frame-mm 1.5 --px 2000
 .venv\Scripts\python.exe src\stamp_pipeline.py --input 图_1mm.png --out out\<job> --size 101.6 ^
   --print-dir print --job <job>
 .venv\Scripts\python.exe tests\test_raster_to_svg.py          # 5 项判据回归
@@ -48,14 +49,14 @@
 
 ```text
 .venv\Scripts\python.exe src\tools\svg_shrink.py --input 设计.svg --out 细线.png ^
-  --size 101.6 --target-mm 0.6 --frame-mm 1.5 --px 3000
+  --size 101.6 --target-mm 0.6 --frame-mm 1.5 --px 2000
 ```
 
 **线宽范围压缩**（推荐，用于线宽本来不等、又不想压死细线的稿）：
 
 ```text
 .venv\Scripts\python.exe src\tools\svg_shrink.py --input 设计.svg --out 细线.png ^
-  --size 101.6 --min-mm 1.0 --max-mm 1.4 --frame-mm 1.5 --px 3000
+  --size 101.6 --min-mm 1.0 --max-mm 1.4 --frame-mm 1.5 --px 2000
 ```
 
 映射 `w' = min + (w - w_src_min) * (max - min)/(w_src_max - w_src_min)`：**最细那条 → min，其余按同一斜率收窄**，稿内粗细比例保留、整体变细；比 min 还细的走骨架加粗到 min。给了 `--min-mm` 就自动启用，`--max-mm` 缺省 = min×1.4；工具会打印连通块数量变化，`N → N-1` 说明有线条加粗后并块（需回退或拉大间距）。
@@ -63,7 +64,7 @@
 
 - 自动判别两种 SVG：**描边式**（fill 全为 none）直接改 `stroke-width`，精确等于目标线宽；**填充式**（有实体 fill）用「骨架中位半宽」量真实线宽后做**距离变换腐蚀**（`edt > (w-target)/2`），线宽减 2d、中心线严格不变。
   ⚠ 不能用 `2*面积/周长` 估宽度：短弧/字母笔画会低估一半（实测只收到 1.27mm 而非 0.6mm）。
-- 渲染通道本机 msedge/chrome headless 截图（无 cairo/cairosvg）；`--px 3000` 对 101.6mm 件约 0.033mm/px，够准。
+- 渲染通道本机 msedge/chrome headless 截图（无 cairo/cairosvg）；`--px 2000` 对 101.6mm 件约 0.051mm/px（3000px 是 0.034 但会炸并集），量 0.6–1.5mm 线够用。
 - **外框必须单独给宽度**（`--frame-mm`，默认 1.5）：设计稿的外框常是 0.2mm 装饰描边，环自身面积仅 0.6% 图幅 → `find_frame` 不认 → 底面退化成圆。加粗到 1.5mm 后环面积约 4.8% ✓。外框只取剪影、不成浮雕线，加粗不影响图案观感。
 - 成品实测（christmas 设计 82.44mm → 出 101.6mm，target 0.6）：输出 PNG 骨架中位线宽 **0.61–0.67mm**，外框 1.49mm，图案 28 条，外框识别为 16.6x 填充比花瓣剪影，base 100×100×5.5mm、水密、24.7cm³。
 - **读数口径差异**：`report.json` 的 `stroke_stats` 取「每个连通块的局部最大宽度（dt.max*2）」，字母交叉/合并处的鼓包会把它抬高（本例中位 1.14、max 2.18），**不代表线的粗细**；判断收细是否到位看工具输出行「实测线宽 mm」或骨架中位。

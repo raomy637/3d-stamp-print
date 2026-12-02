@@ -42,7 +42,7 @@
 - **粘土要镂空，但整块模具的外轮廓必须闭合** → 不能靠封缝（封了就没洞了，还会在缝口长出一条薄弱凸筋，用户照片红框就是这个），必须：
 
 1. `--void-mask` 单独给一张挖空区掩码（黑 = 挖掉，与 `--input` 同尺寸同原点）；
-2. 边框在内腔 `difference(void)`，于是洞口自然长出**一圈内岛刃**——刃宽 = 壁厚（1.0），刃口必须**闭合**，否则切不干净；
+2. 边框在内腔 `difference(void)`，于是洞口自然长出**一圈内岛刃**——刃宽 = 主体壁厚（1.6），刃口必须**闭合**，否则切不干净；
 3. 内岛刃和外壳不相连，用 `--island-bridge 3.0` 在顶上搭一条 3.0mm 宽的**顶桥**（z 只占顶部 2mm，翻过来压时碰不到泥），两刃一体、一次打完；
 4. **底模跟不跟着开洞，是两个不同的成品**：`--void-base both` = 底模同位置也开洞，泥被刃圈切开后往下漏，粘土上是真镂空；`--void-base cutter` = 底模整片留料，泥没处可去、只能被压紧，粘土上留下一个**闭合的三角线**（洞不穿）。angel_dog 用户先后要过两种，最后按"三角形闭合"出了 `cutter` 版。
 
@@ -69,18 +69,18 @@ angel_dog 本单：光环圆心 (620,269) px → 模型 (-1.65, 31.99)，沉台 
 
 坑二：**图纸上原来那圈光环线必须抹掉**。它一般落在沉台外沿外 0.5–1mm（angel_dog 实测 r≈120px = 5.5mm），留着就是"圆圈外侧又出现一个圆环"。抹的时候只动**细节组**里的那一圈（`det & ~annulus(105–140px)`），千万别动外轮廓环带：环带被切一段就破环，`find_frame` 的填充比从 12 掉到 1.3，底面会退化成圆/方包络（症状：日志"未识别到外框"、`内腔 100.0x100.0`、底模变成圆盘）。
 
-## 4. 边框只有一种厚度（单壁）
+## 4. 边框剖面：薄刃 + 厚身（0.8 / 1.6 / 2.0）
 
 
-旧版是「1.2 主体 + 0.4 垂直薄刃」，外侧看是两种厚度，用户口径统一成**一种**：
+2026-12 定稿回到「薄刃 + 厚身 + 厚唇边」，但这次不是 1.2/0.4 那种老比例，而是照主流生成器的取值：
 
 ```powershell
---cutter-wall 1.0 --cutter-edge 1.0     # 已是默认值
+--cutter-edge 0.8 --cutter-edge-h 3 --cutter-wall 1.6 --cutter-flange-w 4 --cutter-flange-t 2   # 已是默认值
 ```
 
-`build_cutter` 里主体段与刃口段取同一个 offset，外壁从翼缘一路直上到底，没有台阶。代价：刃口变厚（1.0 而不是 0.4），切口比刀口略钝，但抗压、不崩边、打印只要 3 圈实心墙。翼缘 4 × 1.6 保留（贴床防翘 + 翻过来当握边）。
+`build_cutter` 里刃口段 offset 0.8、主体段 offset 1.6，台阶落在 z = height - edge_h = 12，朝上打印不需要支撑。刃薄所以切得干净（0.8 = 2 条 0.42 墙），身厚所以不软（1.6 = 4 条墙，抗弯是 1.0 的 4 倍）；两个诉求交给两个尺寸，不用折中。
 
-想找回旧薄刃：显式 `--cutter-edge 0.4`，汇报时要说明「切口更利但容易崩口」。
+> 中间那一版（2026-11）是「整条 1.0 等厚」，已废止：刃比主流钝 25%，身子只有主流的一半，两头都不占。
 
 ## 5. 线宽与源稿：粗线靠切片、细线靠源稿（2026-11-27 增补）
 
@@ -100,7 +100,7 @@ angel_dog 本单：光环圆心 (620,269) px → 模型 (-1.65, 31.99)，沉台 
 3. **外框单闭合环、与图案分离、环自身面积 ≥2% 图幅**（`find_frame` 噪声门槛）。外框只取剪影不成浮雕线，可单独加粗（≈2–2.5% 图幅）；不满足 ⇒ `frame.reason=no_frame` ⇒ 退化圆底，属事故。花瓣/异形同此。
 4. **线宽可以按范围压缩，不必一刀切**：`--min-mm 1.0 --max-mm 1.4` 把最细线定为 1mm、其余同斜率收窄（比例保留、整体变细）。1mm ≈ 2.4 条挤出线，抗压/脱模比 0.6mm 稳，同样无蜂窝。加粗会让密集细线并块，工具会报连通块数量变化，出现并块就回退或拉大间距。
 5. **AI 稿 prep**（仅备选重画路线）：多余内环按「填充比 >3 且 span 0.5–0.88」删除；只涂白删除区、保留灰度（纯 0/255 图 Otsu 阈值 = 0）。
-6. **位图封顶只压不涨 + 花瓣必须等径**（2026-11-28 定）：`--cap-mm 1.0` 是**上限**，源稿本来就比 1mm 细的线保持原样（用户明确否决"细线拉到 1mm"）；文案块一并压到 1mm。带花瓣的件必须**所有瓣一样大**（`raster_to_svg` 重建后 `spacing_cv_after`/`peak_cv_after` 必须为 0，管线 `--frame-regularize auto` 只作兜底）。验收跑 `tests/test_raster_to_svg.py` 六项。
+6. **位图封顶只压不涨 + 花瓣必须等径**（2026-11-28 定）：`--cap-mm 1.0` 是**上限**，源稿本来就比 1mm 细的线保持原样（用户明确否决"细线拉到 1mm"）；文案块一并压到 1mm。带花瓣的件必须**所有瓣一样大**（`raster_to_svg` 重建后 `spacing_cv_after`/`peak_cv_after` 必须为 0，管线 `--frame-regularize auto` 只作兜底）。验收跑 `tests/test_raster_to_svg.py` 六项。**每套件另出花瓣稿 PNG（2026-12-01 定）**：`src/tools/petal_crop.py --petals 17`，一律 17 瓣，A（带黑线）/B（无黑线）各含透明+白底，缺图视为未交付；口径见 skill `references/petal-crop.md`。
 
 核验落点与实测见 skill `references/monoline-source.md`；预览缺部件时以 STL 剖切为准（双环源稿触发预览渲染 bug）。
 
@@ -131,7 +131,7 @@ angel_dog 修复前后（`check_v2.py`，排除孔口后统计）：
 $env:PYTHONIOENCODING="utf-8"; $env:OPENBLAS_NUM_THREADS="1"
 python src\stamp_pipeline.py --input inputs\angel_dog_100.png --out out\angel_dog_100 --job angel_dog_100 `
   --size 100 --relief 1.8 --min-stroke 0.9 --close-gap 1.5 --hole 988,386,3.89 `
-  --cutter-wall 1.0 --cutter-edge 1.0 --svg
+  --vectorize potrace --scale 2 --svg
 python src\viewer\make_viewer.py --stl print\jobs\angel_dog_100\base.stl --cutter print\jobs\angel_dog_100\cutter.stl `
   --handle print\standard\handle_straight.stl --report out\angel_dog_100\report.json `
   --out out\angel_dog_100\model.html --title "angel dog 100mm 凸印章 v2"
