@@ -12,15 +12,16 @@ potrace 判"这一串点能不能被一条直线带过"，不满足才升级成�
 
 ```text
 .venv\Scripts\python.exe src\stamp_pipeline.py ^
-  --input "<订单>\原始图\<图>.png" --out "<订单>\_记录\vN" --job vN ^
-  --print-dir "<订单>\_记录\vN\print" ^
-  --vectorize potrace --scale 2 --potrace-alpha 1.0 --potrace-opt-tol 0.2 ^
+  --input "<订单>\原始图\<图>.png" --out "out\<job>" ^
+  --print-dir "print\jobs\<job>" ^
+  --vectorize potrace --scale 3 --potrace-alpha 1.0 --potrace-opt-tol 0.2 ^
   --potrace-chord 0.002 --potrace-turd 0.4 ^
   --size 101.6 --base-thickness 3.0 --relief 2.5 --engine scad --simplify 0.001 ^
-  --frame-regularize force --frame-petals 17
+  --frame-regularize force --frame-petals 17 --svg
 ```
 
-- `--scale`：矢量化前对源图做 LANCZOS 放大（唯一补分辨率的正路）。原生 1254px 稿用 4；已经 2000px 的重建稿用 2。**别超过 4**，再大只是放大台阶。
+- `--scale`：矢量化前对源图做 LANCZOS 放大（唯一补分辨率的正路）。**默认 3**（2026-12 A/B 后）；已经 2000px 的重建稿用 2；要极致保真个别件可回到 4。**别超过 4**，再大只是放大台阶。
+  A/B（1254px 圣诞稿，90mm santa）：scale 4 → 转折 37.7°/mm、直边 9.6%、68,070 面、13.9s；scale 3 → 转折 36.3°/mm、直边 11.4%、67,152 面、10.5s。最薄线件复测（75mm `75_we_wish`，min 0.60mm）：scale 4 / 3 的 `stroke_stats_mm` 完全一致（min 0.60、中位 1.15 vs 1.16、max 3.36），面数 68,308 → 66,780。⇒ 3 不掉细节且省 25% 时间，批量为默认。
 - `--potrace-alpha`（`-a`）`1.0`：保 90° 角、只把其余平滑。`1.334` 最平滑但会把直角磨圆；`0` 全折线。
 - `--potrace-opt-tol`（`-O`）`0.2`：越大段数越少、越"直"。0.05 会重新长出碎弯。
 - `--potrace-chord`：贝塞尔细分弦高。`0.002` = 高面数（house 单 5.7 万面）；`0.001` 翻倍；`0.01` 掉到 3 万面但圆弧可见直弦。
@@ -46,7 +47,7 @@ potrace 判"这一串点能不能被一条直线带过"，不满足才升级成�
 
 ## 交付 SVG
 
-同一条命令加 `--svg`，落两个文件：
+同一条命令加 `--svg`，落两个文件（`run_batch` 默认开，落在该款式 `_记录\`；单套仅多 0.2s）：
 
 - `lines.svg`：按 mm 坐标分层的「底面 / 图案」两层，用于核对和二次排版；
 - `art_potrace.svg`：potrace 原件（真正的直线段 + 三次贝塞尔），改稿直接拖进 Illustrator。

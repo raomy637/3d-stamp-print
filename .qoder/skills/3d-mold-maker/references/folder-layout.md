@@ -28,9 +28,11 @@ work/
 
 - 订单单款式：`订单/<日期>/<订单号>/{原始图,打印模型,_记录}`。
 - 订单多款式：`订单/<日期>/<订单号>/<款式>/{原始图,打印模型,_记录}`；`manifest.json` 放款式目录。
+- 批次根另有：`_交付/`（39 个平铺 `<item>_base.stl` 硬链接，发客户用）、`<订单号>_STL.zip`、`INDEX.md`、`preview_all.png`、`timing.json`、`timing.md`。
 - 打样单款式：`打样/<项目名>/{原始图,打印模型,_记录}`。
 - 打样多款式：`原始图/` 平铺；`打印模型/<款式>/`、`_记录/<款式>/`；避免多套 `base.stl` 重名。
-- `打印模型/` 只放 `base.stl`、`cutter.stl`、`plate.stl`（合盘）或 `outline.stl`、`lid.stl`；`positive_reference.stl`、`detail_coupon.stl` 放 `_记录/`。
+- `打印模型/` 只放 `<item>_base.stl`、`<item>_cutter.stl`、`<item>_plate.stl`（合盘）或 `outline.stl`、`lid.stl`；`positive_reference.stl`、`detail_coupon.stl` 放 `_记录/`。
+- `_记录/` 放 `<item>_preview.png`、`<item>_frame_check.png`、`<item>_cutter_profile_check.{png,json,csv}` 与 `report.json`、`MANIFEST.md`、`pipeline.log`、`lines.svg`、`art_potrace.svg`、`scad/`；**不再套 `v1/` 子层**，中间图 `.v1_scaled.png` 出完即删。
 - 标准件 `print/standard`、`out/handles` 留原位，不进 work。
 
 ## 命名
@@ -41,6 +43,7 @@ work/
 | 打样项目名 | 可中文；空格换 `_` | `天使狗`、`angel_dog` |
 | 订单号 | ASCII；只保留字母数字 `_-.` | `ORD123`、`ETSY-10086` |
 | 款式名 | ASCII；默认取图片 stem | `A_snowman` |
+| 打印件 | `<款式>_<件名>.stl`，件名 `base`/`cutter`/`plate` | `100_shoberts_tree_base.stl` |
 | 日期目录 | `YYYYMMDD`，取开工确认当天 | `20261126` |
 
 - 批次名、订单号、款式名禁止空格与中文，避免切片器和命令行引号问题。

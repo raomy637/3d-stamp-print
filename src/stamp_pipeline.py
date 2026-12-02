@@ -48,6 +48,9 @@ from shapely.geometry import LineString
 from shapely import affinity
 import trimesh
 
+import time as _time
+_T0 = _time.perf_counter()      # log() 的耗时基准：每行前缀 = 累计秒
+
 try:                       # 同目录模块（脚本直接运行时可用）
     import scad_engine
 except ImportError:        # 作为包导入时
@@ -58,7 +61,11 @@ except ImportError:        # 作为包导入时
 # --------------------------------------------------------------------------- #
 
 def log(msg=""):
-    print(msg, flush=True)
+    # 每行带累计耗时（秒），批量跑时看哪一段慢；空行不加前缀，保持可读
+    if msg:
+        print(f"[{_time.perf_counter() - _T0:6.1f}s] {msg}", flush=True)
+    else:
+        print(msg, flush=True)
 
 
 def load_mask(path: Path, thr_value=None, invert=False):
@@ -1258,7 +1265,7 @@ def main(argv=None):
     ap.add_argument("--simplify", type=float, default=0.02, help="曲线简化容差 mm（默认 0.02）")
     ap.add_argument("--vectorize", choices=["contour", "potrace"], default="contour",
                     help="矢量化引擎：contour=逐像素描边（默认，直边有像素台阶）；\n"
-                         "potrace=直线保直+曲线平滑（直边真直、不改线宽，推荐配 --scale 4）")
+                         "potrace=直线保直+曲线平滑（直边真直、不改线宽；1254px 原生稿配 --scale 3，极端保真用 4、勿超 4）")
     ap.add_argument("--potrace-bin", default=None, help="potrace.exe 路径（默认 tools\\potrace）")
     ap.add_argument("--potrace-alpha", type=float, default=1.0,
                     help="-a alphamax：1.0 保 90° 角、只把其余平滑；1.334 最平滑、0 全折线")

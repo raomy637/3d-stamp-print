@@ -17,7 +17,7 @@ description: 3D打印模具制作与批次归档。线稿/文字走本仓库 sta
 6. 成品尺寸、浮雕/槽深（默认 2.5）、是否出边框/手柄。
 7. 外轮廓是否花瓣框：默认 `--frame-regularize auto` 检测；预览 `frame_check.png`，明显大小瓣再规整。**带花瓣的件必须花瓣等径**（同一件里不许出现大小不同的瓣），源稿是位图时直接走第 11 条路线一次做掉。
 8. 数量：只记清单，不复制多份 STL；同名目标自动 `_v2`，不覆盖。
-9. 先预览，再 build；批量同样两次确认。
+9. 先确认、再 build；批量同样两次确认：`plan.json` 的款式/镜像/尺寸/参数确认一次，跑完后看 `INDEX.md` + `preview_all.png` 复核一次。批量**不逐件出预览等审**（逐件审图是旧流程最慢的一环）。
 10. 线宽路线：粗线存量（切片 100% 填充 + 8 墙）/ monoline 细线（源稿重画 ≈0.9mm，切片默认墙数）。细线路线禁止 `--stroke-cap` 算法收细；订单件改细线风格先给客户确认。判据与源稿要求见 `references/monoline-source.md`。
 11. 位图源稿要「PNG → 高质量 SVG、保原稿线宽、只做平滑」：走 `--vectorize potrace`（直线保直、曲线平滑、不动粗细，potrace 已固化在 `tools\potrace\`）。**禁止**用骨架重绘那套（`--cap-mm` / `cap_stroke_width`）：它把笔画两端做成球头、边界抖动放大 1.8×，客户已明确否决。命令与验收阈值见 `references/vectorize-potrace.md`。
 12. 只有客户明确要「线变细」时才用 `raster_to_svg.py --cap-mm`（只压不涨）；压之前先拿确认，压之后线宽已变，不能再说"保留原稿"。
@@ -29,7 +29,7 @@ description: 3D打印模具制作与批次归档。线稿/文字走本仓库 sta
 
 | 输入 | 路线 | 产物 |
 |---|---|---|
-| 线稿/文字/logo | 本仓库 `src/stamp_pipeline.py`；批量 `src/batch_molds.py` | `base.stl` + `cutter.stl`，另出合盘 `plate.stl`（两件同文件） |
+| 线稿/文字/logo | 本仓库 `src/stamp_pipeline.py`（单件）/ `tools/run_batch.py`（批量，内含多条 `stamp_pipeline`） | `打印模型\<item>_base.stl` + `<item>_cutter.stl`，另出合盘 `<item>_plate.stl`（两件同文件） |
 | AI 宠物图（单主体、背景干净） | `D:\opencode\3Dprint\pet-relief\reliefgen.py` | `outline.stl` + `lid.stl` |
 
 - 凸模：图案凸起，压出的成品是凹线。凹模：图案下沉成带 5° 脱模锥度的槽，成品图案凸起（见 `guides/cavity.md`）。
@@ -56,16 +56,38 @@ work/
 - 同名目标自动 `_v2`、`_v3`；不覆盖、不移动用户原图。
 - `print/standard` 与 `out/handles` 是长期标准件，不迁。
 
-## 执行流程
+## 执行流程（一条命令）
 
 1. **归类计划**：读收件箱与可选 `manifest.csv`，运行
-   `.venv\Scripts\python.exe .qoder\skills\3d-mold-maker\scripts\workspace.py plan ...`
-   把源→目标、镜像结论、冲突项列给你确认；此步不写盘。
-2. **建目录并复制原图**：确认后运行 `workspace.py apply --plan <plan.json>`。只复制，不移动；写入各单/款式的 `manifest.json`。
-3. **预览**：按路线跑 preview，把真实文件给你看；印章线单套出 `preview.png`/`report.json`，要 `model.html` 另跑 `src/viewer/make_viewer.py`（批量 `batch_molds.py` 默认生成）；宠物浮雕出 `annotation_overlay.png`/`relief_front.png`/`relief_oblique.png`。分区/轮廓/镜像不对就改，不跳过。
-4. **build**：你确认预览后才生成 STL；用 `workspace.py collect` 把可打印件收进 `打印模型/`，记录收进 `_记录/`。
-5. **核验与汇报**：印章线读各件 `report.json`（水密/尺寸/体积/细线风险）；合盘 `plate.stl` 是底模同心套在边框内腔（装配间隙默认 0.8mm），导入后应保持这个位置，不要拖动或自动重排成左右分开；`make_print_index.py --check` 只覆盖旧 `print/` 批次，`work/` 订单以 report 与 collect 清单为准。宠物浮雕读 `validation.json`。只报实测值；未做实物打印/压泥就写“未验证”。
-6. **打样转订单**：复制打样结果到订单目录并注明来源，不重新生成；除非你要求重做。
+   `workspace.py plan ...`（不写盘），把源→目标、镜像结论、冲突项列给你确认。
+2. **建目录并复制原图**：`workspace.py apply --plan <plan.json>`（只复制，不移动）；下一步带 `--apply` 时这步可省，run_batch 会自己做。
+3. **跑批**：`tools\run_batch.py --plan <plan.json> --apply --workers 8 --petal-workers 4`。
+   一条命令内完成：建模（8 并发）∥ 花瓣 PNG（4 并发）→ 收件（**移动+改名**，不复制）→ 切模剖面（**每档尺寸抽检 1 件**）→ 阈值验收 → 记录图加前缀 → `_交付\` 硬链接 + zip → `INDEX.md` / `preview_all.png` / `timing.json`。
+   实测 13 套 **约 120 秒**（旧流程顺序跑 10–12 分钟）。
+4. **看两样东西**：`INDEX.md`（逐件数值 + 分步耗时 + 失败项）与 `preview_all.png`；验收脚本给了 PASS 就不再逐张读预览图，**只在 FAIL 时看图**。
+5. **汇报**：只报实测值与 `timing.json` 的分步耗时；未实物打印/压泥写"未验证"。
+6. **打样转订单**：复制打样结果到订单目录并注明来源，不重新生成。
+
+单件调试仍可手跑 `stamp_pipeline.py`（见 `references/pipeline-commands.md`），但**订单批量一律走 run_batch**，否则并发、改名、去重、计时全都丢失。
+
+## 命名与产物（2026-12 定）
+
+- 可打印件带款式前缀：`打印模型\<item>_base.stl`、`<item>_cutter.stl`、`<item>_plate.stl`；切片器里不重名，不再叫 `base.stl`。
+- 记录图也带前缀：`_记录\<item>_preview.png`、`_记录\<item>_frame_check.png`、`_记录\<item>_cutter_profile_check.{png,json,csv}`（`run_batch` 收件后自动改名）；`report.json`、`MANIFEST.md`、`pipeline.log`、`lines.svg`、`art_potrace.svg` 保持在 `_记录\` 根部。
+- 中间放大图 `.*_scaled.png` 出完即删；`frame_check.png` 保留原件（每套约 5.7MB），批量时如需瘦身另议。
+- 平铺交付：`_交付\<item>_base.stl`（硬链接，不占额外空间）+ `<订单号>_STL.zip`。
+- 每步耗时写进 `timing.json` / `timing.md`，`stamp_pipeline.py` 的每行日志也带累计秒（`[  12.3s] …`）。
+
+## 矢量化默认口径（2026-12 A/B 后）
+
+- 位图走 `--vectorize potrace`，`--scale` 默认 **3**（1254px 原生稿）。
+  A/B 实测（90mm santa）：scale 4 转折 37.7°/mm、直边 9.6%、68,070 面、13.9s；scale 3 转折 36.3°/mm、直边 11.4%、67,152 面、10.5s ⇒ 3 不劣化且快 25%。要极致保真仍可手动 `--scale 4`。
+- 保线宽、只平滑；**禁止** `--stroke-cap` / `--cap-mm` 骨架收细（球头、直边做弯，客户已否决）。
+
+## 并发口径（本机 i5-13400 / 10 核 16 线程 / 32GB）
+
+- 建模 8 路、花瓣 4 路，且两段**并行**（花瓣只依赖原始图）。实测 13 件墙钟：建模∥花瓣合计 56s（单件 22–36s）。
+- 剖面反测单件 41s、3 路并发约 50s，是剩余最大单项（占新流程 40%）；因此**每档尺寸抽检 1 件实测**，其余件校验 `report.json` 的 `cutter.wall_mm=1.6 / edge_mm=0.8 / height_mm=15 / inner_size_mm=成品`。`--profile-all` 可回到逐件实测（13 套多花约 2.5 分钟）。
 
 ## 镜像判定
 
@@ -93,7 +115,7 @@ work/
 - 铁律：**改厚度只许往外长，内腔一动不动**。内腔 = 成品尺寸，也是底模的唯一依据，所以换壁厚不需要重出 `base.stl`，只重出 `cutter.stl` / `plate.stl`。
 - house 实测（v17）：内腔 101.6×101.3 不变，最大外径 104.8，翼缘 112.8×112.5，总高 15，体积 9.91cm³，水密；旧版 v16 是 7.14cm³ 全高 1.0。
 - 台阶在 z=12（翼缘贴床打印，刃口朝上，翻过来刃口朝下切）；这个台阶朝上打印，不需要支撑。
-- 出件后**必须**用 `src/tools/cutter_profile.py` 反测三段（读数比名义值高 0.04–0.05mm 属正常），别只看 `report.json` 的应为值。见 `references/cutter-profile.md`。
+- 出件后**必须**用 `src/tools/cutter_profile.py` 反测三段（读数比名义值高 0.04–0.05mm 属正常），别只看 `report.json` 的应为值。批量时 `run_batch` 自动跑：**每档尺寸抽检 1 件实测**、其余件校验 report 参数，`--profile-all` 逐件实测。见 `references/cutter-profile.md`。
 
 ## 花瓣稿 PNG（每套件必出）
 
@@ -103,7 +125,7 @@ work/
 ## 线宽与源稿口径
 
 - 蜂窝/直线观感的根因在**源稿线宽**：≈2×喷嘴线宽（0.4→0.9mm）时 Arachne 2 条变宽墙填实整条线，15% 填充也不蜂窝；1.3–3.0mm 粗线只能靠切片 100% 填充 + 8 墙实心。
-- **位图要「SVG + 保线宽 + 花瓣等径」**：默认 `--vectorize potrace`（`tools\potrace\potrace.exe`，`-a 1.0 -O 0.2` 保 90° 角、其余平滑，`--scale 2~4` 补分辨率，`--potrace-chord 0.002`）。**不用骨架重绘**：`raster_to_svg.py --cap-mm` 与 `cap_stroke_width()` 会在笔画端头盖出球头、边界抖动 1.8×，客户已否决；`--stroke-cap` 量产禁用。
+- **位图要「SVG + 保线宽 + 花瓣等径」**：默认 `--vectorize potrace`（`tools\potrace\potrace.exe`，`-a 1.0 -O 0.2` 保 90° 角、其余平滑，`--scale 3` 补分辨率，个别件可 4、勿超 4；`--potrace-chord 0.002`）。**不用骨架重绘**：`raster_to_svg.py --cap-mm` 与 `cap_stroke_width()` 会在笔画端头盖出球头、边界抖动 1.8×，客户已否决；`--stroke-cap` 量产禁用。
 - 细线观感首选 **SVG 矢量收缩** `src/tools/svg_shrink.py`（几何零漂移，描边式改 stroke-width / 填充式距离变换腐蚀，外框单独加粗；`--min-mm/--max-mm` 范围压缩）；只有位图时用 `monoline_normalize.py`（统一细线，目标线宽受源稿最密间距限制）。禁止生图模型重新创作订单图案；`--stroke-cap` 量产禁用。
 - 外框只取剪影：单闭合环、与图案分离、环自身面积 ≥2% 图幅（可单独加粗外框，不影响细线观感）；不满足会退化圆底。AI 稿多余内环按填充比 >3 删除，只涂白删除区保留灰度。
 - 花瓣件必等径：`--frame-regularize auto` 只作兜底；17 瓣件用 `--frame-regularize force --frame-petals 17` 直接锁死。
@@ -137,4 +159,5 @@ work/
 - `references/monoline-source.md`：细线源稿线宽/外框/prep 要求、位图→SVG 封顶流程、report 核验落点与实测。
 - `references/vectorize-potrace.md`：位图矢量化正路（potrace 参数、直边/圆弧判据、实测横评、骨架重绘反模式）。
 - `references/cutter-profile.md`：切模剖面反测（`src/tools/cutter_profile.py` 用法、法向分内外壁、读数偏差、v16/v17 实测、坑）。
-- `scripts/workspace.py`：plan / apply / collect / migrate-plan / migrate-apply。
+- `tools/run_batch.py`：批量编排（plan→8 路建模∥4 路花瓣→收件改名→剖面抽检→阈值验收→交付+zip+INDEX+timing），订单批量的唯一入口。
+- `scripts/workspace.py`：plan / apply / collect（`--prefix-models` 改名、`--move-models` 移动）/ migrate-plan / migrate-apply。

@@ -29,7 +29,8 @@ python src\stamp_pipeline.py --input inputs\bakers_framed.png --out out\bakers_c
 | `scad/`                        | 参数化模板：`base.scad` / `cutter.scad` / `handle.scad`                                                                            |
 | `src/make_handle.py`           | 手柄 STL（可 `--count` 联排，一次打一批）                                                                                                 |
 | `src/make_print_index.py`      | 扫 `print/` 生成根目录 `PRINT.md`（旧批次打印总表，兼容 `jobs/<批次>/<单号>/` 两级） |
-| `src/batch_molds.py`           | 批量出模：清单 CSV → 并行 N 路 → 配对目录 + 批次 `INDEX.md` / `batch.json`                                                                                            |
+| `src/batch_molds.py`           | 旧批次批量出模：清单 CSV → 并行 N 路 → 配对目录 + 批次 `INDEX.md` / `batch.json`（新订单改用 `tools/run_batch.py`）                                                                                            |
+| `tools/run_batch.py`           | 订单批量唯一入口：`plan.json` → 8 路建模 ∥ 4 路花瓣 → 收件移动改名 → 剖面抽检 → 阈值验收 → `_交付`+zip+`INDEX.md`+`timing.json`（13 套实测约 2 分钟）
 | `src/viewer/make_viewer.py`    | 把 STL 打包成单文件离线 HTML 预览（可带边框 / 手柄；默认叠放装配视角）                                                                                            |
 | `src/tools/`                   | `petal_crop.py` 花瓣稿 PNG（17 瓣等径 + 裁切，A 带黑线 / B 无黑线，每套必出）・`raster_to_svg.py` 位图封顶・`svg_shrink.py` 矢量收缩・`monoline_normalize.py` 细线归一・`cutter_profile.py` 切模剖面反测（三段厚度/台阶/内腔）・手柄对比件三支 |
 | `work/`                        | 现行数据根：`打样/`、`订单/<日期>/<单号>/`、`_inbox/`、`_实验/`、`_归档/`；已 gitignore |
@@ -90,12 +91,21 @@ python src\tools\preview_handle_styles.py      # 三款剖面图 -> out\handles\
 python src\make_print_index.py                 # 刷新 PRINT.md
 python src\make_print_index.py --check         # 只查不改，退出码 0 = 全部可打
 
-# 4) 一次出一整批（10 / 20 / 40 套完全不同的模具，并行跑）
+# 4) 订单批量（推荐，一条命令跑完整批）
+python .qoder\skills\3d-mold-maker\scripts\workspace.py plan --root work --kind order ^
+  --batch 20261202_multi --inbox work\_inbox\20261202_multi --date 20261202 ^
+  --manifest work\_inbox\20261202_multi\manifest.csv --format json --json-out work\_inbox\20261202_multi\plan.json
+python tools\run_batch.py --plan work\_inbox\20261202_multi\plan.json --apply
+#   默认 8 路建模 ∥ 4 路花瓣、scale 3、SVG 开、剖面每档抽检 1 件、出 _交付/ + zip + INDEX + timing
+
+# 5) 旧 print/ 批次兼容（新订单不用）
 python src\batch_molds.py --batch xmas40 --list inputs\batch_xmas40.csv --jobs 8
 python src\batch_molds.py --batch xmas40 --list inputs\batch_xmas40.csv --limit 2   # 先试跑两套
 ```
 
-批量清单是 CSV（`item,input,size,relief,mode` 五列，缺省 85 / 2.5 / raise），单号只管起名，路径由脚本拼：**每套的底模和边框一定落在同一个单号目录里**——`print/jobs/<批次>/<单号>/{base,cutter,plate}.stl`，记录在 `out/<批次>/<单号>/`，批次总表是 `out/<批次>/INDEX.md`（配对、成品尺寸、面数、水密、耗时一行一套）。实测 i5-13400 / 8 路常驻 worker：**10 套 22s、40 套 61s**（16 路 47s，但会占满 CPU）。命名规则、失败处理与提速拆解见 [guides/batch.md](guides/batch.md)。
+订单批量实测（13 套 / i5-13400）：**119 秒、0 失败**；逐段耗时为 建目录 0.3s、建模∥花瓣 56s、收件 0.1s、剖面抽检 50s、验收 10s、打包+INDEX 2s，明细在该批次 `timing.json`。旧流程（建模串行 + 花瓣串行 + 剖面全测 + 复制 STL + 逐张看图）约 12 分钟。
+
+旧批次 CSV 清单（`item,input,size,relief,mode` 五列，缺省 85 / 2.5 / raise）只管起名，路径由脚本拼：每套落在 `print/jobs/<批次>/<单号>/{base,cutter,plate}.stl`，记录在 `out/<批次>/<单号>/`，总表是 `out/<批次>/INDEX.md`。实测 i5-13400 / 8 路：10 套 22s、40 套 61s。命名规则与失败处理见 [guides/batch.md](guides/batch.md)。
 
 ## 参数
 
@@ -131,11 +141,11 @@ python src\batch_molds.py --batch xmas40 --list inputs\batch_xmas40.csv --limit 
 | `--pocket`             | 无          | 环形沉台 `CX,CY,RIN,ROUT,DEPTH`（**模型 mm**，可重复；负数坐标写 `--pocket=-1.6,...`）；底模顶面铣环 → 粘土压出立体凸环 |
 | `--frame-mode`         | silhouette | `silhouette`= 框→底轮廓并丢弃；`keep`= 框保留成浮雕；`ignore`= 丢框用圆底     |
 | `--frame-regularize` / `--frame-petals` | auto / 检测 | 花瓣框自动规整：只处理明显大小/间距不均；`off` 保留，`force` 强制，`--frame-petals N` 指定瓣数；生成 `frame_check.png` |
-| `--scale`              | 1          | 先放大原图（低分辨率细线补救）                                           |
+| `--scale`              | 1          | 先放大原图（低分辨率细线补救）；potrace 矢量化时 1254px 原生稿用 3，极端保真 4、勿超 4 |
 | `--no-mirror`          | 关          | 关掉镜像（只做摆件时用）                                              |
 | `--thr` / `--invert`   | 自动 / 关     | 手动二值阈值 0–255 / 白线黑底时打开                                    |
 | `--simplify`           | 0.02       | 曲线简化容差 mm，越大面数越少、越硬                                       |
-| `--svg`                | 关          | 同时导出分层 SVG                                                |
+| `--svg`                | 关          | 同时导出分层 SVG（`lines.svg` + `art_potrace.svg`；`run_batch` 默认开） |
 
 ## 输入图要求
 

@@ -30,6 +30,7 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
   --close-gap 1.5 --cutter-clearance 0.8
 ```
 
+- 日志每行带累计秒（`[   9.3s] …`），跑完直接看出哪一步吃时间；`--no-preview` 省 4.5s，`--svg` 落 `lines.svg` + `art_potrace.svg`（只 +0.2s，批量默认开）。
 - `--relief-mode raise`：凸模，成品凹线；`sink`：凹模，成品凸起，默认 5° 脱模锥度。槽深受底板限制（`min(relief, base-1)`），要 2.5 槽深需 `--base-thickness 4.0`，否则日志会提示并压到 2.0。
 - 默认镜像；只有确认过“正压”才加 `--no-mirror`。
 - 外轮廓：默认 `--frame-regularize auto`；明显大小瓣会按检测到的瓣数规整，生成 `frame_check.png`。`off` 保留原轮廓，`force` 强制，`--frame-petals N` 指定瓣数。
@@ -37,10 +38,10 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 - 切模默认已是定稿剖面：`--cutter-edge 0.8`（刃，最上 3mm）+ `--cutter-wall 1.6`（主体壁）+ `--cutter-flange-w 4 --cutter-flange-t 2`（翼缘）+ `--cutter-height 15`。只有客户明确要求更软/更利时才动，且**内腔不许改**（成品尺寸），改厚度只往外长——这样 `base.stl` 不用重出，只重出 `cutter.stl` / `plate.stl`。
 - 有 SVG 源稿优先走矢量收缩：`.venv\Scripts\python.exe src\tools\svg_shrink.py --input 设计.svg --out 细线.png --size 101.6 --target-mm 0.6 --frame-mm 1.5`（描边式改 stroke-width、填充式做距离变换腐蚀，几何零漂移；外框单独加粗到 ≥2% 图幅，否则底面退化圆）。再跑单套命令，**不加 `--stroke-cap`**；切片默认 2–3 墙 + Arachne。核验 `frame.reason != no_frame`、工具输出「实测线宽 mm」≈目标（report 的 stroke_stats 取连通块最大宽度，含交叉鼓包，偏大属正常）。
 - 位图 → 高质量 SVG（保线宽、真平滑，**默认走这条**）：
-  `.venv\Scripts\python.exe src\stamp_pipeline.py --input 原图.png --out out\<job> --vectorize potrace --scale 2 --potrace-alpha 1.0 --potrace-opt-tol 0.2 --potrace-chord 0.002 --potrace-turd 0.4 --size 101.6 --simplify 0.001 --frame-regularize force --frame-petals 17`（potrace 已固化在 `tools\potrace\`；`--scale` 原生 1254px 稿用 4、2000px 重建稿用 2，勿超 4；`--potrace-chord 0.001` 面数再翻倍）。核验 `report.json` 的 `vectorize.engine == "potrace"` + 线宽未变，判据见 `references/vectorize-potrace.md`。**不要**在这个场景用 `--cap-mm` / `cap_stroke_width`：骨架重绘会把直边做弯、端头做球头。
+  `.venv\Scripts\python.exe src\stamp_pipeline.py --input 原图.png --out out\<job> --vectorize potrace --scale 3 --potrace-alpha 1.0 --potrace-opt-tol 0.2 --potrace-chord 0.002 --potrace-turd 0.4 --size 101.6 --simplify 0.001 --frame-regularize force --frame-petals 17`（potrace 已固化在 `tools\potrace\`；`--scale` 1254px 原生稿默认 **3**，2000px 重建稿用 2，别超 4；`--potrace-chord 0.001` 面数再翻倍）。核验 `report.json` 的 `vectorize.engine == "potrace"` + 线宽未变，判据见 `references/vectorize-potrace.md`。**不要**在这个场景用 `--cap-mm` / `cap_stroke_width`：骨架重绘会把直边做弯、端头做球头。
 - 只有客户明确要求「线变细 + 线宽封顶」时才用 `raster_to_svg.py`：`.venv\Scripts\python.exe src\tools\raster_to_svg.py --input 原图.png --out-svg 图_1mm.svg --out-png 图_1mm.png --report 图_1mm.json --size 101.6 --cap-mm 1.0 --frame-mm 1.5 --px 2000`（骨架逐点半径封顶，**只压不涨**；外框按检测瓣数等径重建）。先跑 `tests\test_raster_to_svg.py` 六项全 PASS 再 build，**不加 `--stroke-cap`**。核验看工具打印的「实测线宽」（中位 ≤ cap+0.10），不要看 report 的 `stroke_stats_mm`。**出模一律 `--px 2000`**：3000px 顶点翻倍会触发 OpenSCAD 并集失败、`cutter/plate` 水密变 False。
 - monoline 位图件（只要整体变细、不要求封顶）：`.venv\Scripts\python.exe src\tools\monoline_normalize.py --input 原图.png --out 细线.png --size 101.6 --target-mm 0.6`（代码中心线归一，目标线宽受源稿最密间距限制，见 `references/monoline-source.md`），命令同上**不加 `--stroke-cap`**；切片默认 2–3 墙 + Arachne。核验 `frame.reason != no_frame` 且 `stroke_stats_mm.max <= 1.3`。
-- 输出：`print\jobs\<job>\base.stl`、`cutter.stl`、`plate.stl`（底模同心套在边框内腔、同一文件）；`out\<job>\` 内 `report.json`、`preview.png`、`MANIFEST.md`、可选 `lines.svg`/`frame_check.png`。单套不自动出 `model.html`，需要时另跑 `src\viewer\make_viewer.py` 写到 `out\<job>\model.html`。
+- 输出：`print\jobs\<job>\base.stl`、`cutter.stl`、`plate.stl`（底模同心套在边框内腔、同一文件）；`out\<job>\` 内 `report.json`、`preview.png`、`MANIFEST.md`、`lines.svg`/`art_potrace.svg`（`--svg`）、`frame_check.png`。单套不自动出 `model.html`，需要时另跑 `src\viewer\make_viewer.py` 写到 `out\<job>\model.html`。经 `collect`/`run_batch` 落到订单目录后统一改名 `<item>_base.stl` 等。
 - `plate.stl` 与分开件同时生成，不是替代；`--no-cutter` 时没有合盘。
 
 ## 印章线：花瓣稿 PNG（每套必出）
@@ -53,26 +54,22 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 - 产物与该款式原图同目录：`<名>_petals_line.png`（A 带黑线，透明）、`_line_white.png`、`_petals_noline.png`（B 无黑线白花瓣，透明）、`_noline_white.png`、`_petals_preview.png`（四栏对照）、`_petals_fit.png`（红线叠原稿）、`petal_crop_report.json`。
 - 多张一起：`--input a.png b.png`；瓣数拿不准先 `--petals-candidates` 出候选叠图。
 - 出模用 A 类；B 类删了外框线，直接喂 `stamp_pipeline` 会 `frame.reason=no_frame` 退化圆底。
-- `batch_molds.py` 不自动出这套图：批量收件后按清单逐套跑一次本命令（或 `--input` 传多张）。
+- `run_batch.py` 已把这一步做成 4 并发的一环（13 套约 27s）；只有手跑单套或补出时用本命令。
 
-## 印章线：批量
-
-清单 CSV：
+## 印章线：批量（订单唯一入口）
 
 ```text
-item,input,size,relief,mode
-A_snowman,inputs/snowman.png,85,2.5,raise
-B_star,inputs/star.png,70,2.5,sink
+.venv\Scripts\python.exe tools\run_batch.py --plan "work\_inbox\<批次>\plan.json" --apply
 ```
 
-```text
-.venv\Scripts\python.exe src\batch_molds.py --batch 20261126_pets --list inputs\batch_pets.csv --jobs 8
-```
-
-- 先 `--limit 2` 试跑两套看图，再跑全批；`--preview` 才出三栏预览图，`--no-html` 才跳过每套自动生成的 `model.html`。
-- 输出：`print\jobs\<批次>\<单号>\{base,cutter}.stl`；`out\<批次>\<单号>\...` + `INDEX.md`、`batch.json`。
-- 批次名纯 ASCII、无空格；同一批次 item 不得重名。
-- 跑完 `.venv\Scripts\python.exe src\make_print_index.py --check`（只覆盖旧 `print/` 批次），退出码 0 才叫“可打”；`work/` 订单验收读各件 `report.json`。
+- 前置：`workspace.py plan ... --json-out work\_inbox\<批次>\plan.json`，确认 item／款式名／镜像／尺寸／浮雕后再跑；`--apply` 负责建目录+复制原图（不申请 apply 则假定目录已建好）。
+- 默认就是本批口径：`--workers 8`、`--petal-workers 4`、`--scale 3`、`--vectorize potrace`、`--petals 17`、`--frame-regularize force`、SVG 开、剖面每档尺寸抽检 1 件、出 zip。
+- 常用开关：`--no-svg`、`--no-preview`（省预览渲染）、`--keep-scaled`（保留 `.v1_scaled.png`，默认删）、`--skip-profile`、`--profile-all`（逐件实测剖面）、`--no-zip`、`--zip-name`、`--scale 4`、`--petals N`、`--frame-regularize auto|off`、`--workers/--petal-workers`。
+- 产物：`<item>\打印模型\<item>_{base,cutter,plate}.stl`；`<item>\_记录\`（`report.json`、`<item>_preview.png`、`<item>_frame_check.png`、`<item>_cutter_profile_check.*`、`MANIFEST.md`、`pipeline.log`、`lines.svg`、`art_potrace.svg`、`scad/`）；`<item>\原始图\`（原图 + 6 张花瓣 PNG + petal_crop_report.json）；批次根 `INDEX.md`、`preview_all.png`、`timing.json`、`timing.md`、`_交付\`（平铺硬链接）、`<订单号>_STL.zip`。
+- 收件是**移动+改名**（`workspace.py collect --prefix-models --move-models`），`print\jobs\<job>`、`out\<job>` 不留双份；STL 只存订单目录一份。记录图（preview/frame_check/cutter_profile_check）随后统一加 `<item>_` 前缀。
+- 失败即停：建模失败返回 2（打印日志路径）、花瓣失败 3、验收 FAIL 4（INDEX 逐件写原因）。
+- 实测（13 套 / i5-13400 / 16 线程）：总 **119s** = 建目录 0.3 + 建模∥花瓣 56 + 收件 0.1 + 剖面抽检 50 + 验收 10 + 记录改名 0.0 + 打包 2 + INDEX 0.3。旧顺序流程相同产物约 10 分钟（建模 5.0min + 花瓣 68s + 剖面全测 3.2min + 复制/审图）。
+- `src\batch_molds.py` 只保留给 `print/` 旧批次与 `--limit` 试跑，新订单不再用。
 
 ## 宠物浮雕：准备与标注
 
@@ -113,6 +110,7 @@ Read `annotation_overlay.png`、`relief_front.png`、`relief_oblique.png`，确�
 
 - 量的是件上的实际值（不是 report 里的「应为值」）：三段厚度、台阶高度、内腔包围盒、最大外径、体积、水密。
 - 判据：三段单调 `翼缘 > 主体 > 刃`，台阶在 `height - edge_h`，内腔包围盒 = `--size`；读数比名义值高 0.04–0.05mm 属正常（见 `references/cutter-profile.md`）。
+- 批量口径：`run_batch` 默认**每档尺寸抽检 1 件**实测（单件约 23s，3 路并发约 50s），其余件校验 `report.json` 的 `cutter.wall_mm=1.6 / edge_mm=0.8 / height_mm=15 / inner_size_mm=成品`；要逐件实测加 `--profile-all`（13 套多约 2.5 分钟）。INDEX「剖面」列写「实测 / 验报值」，别混。
 - 回归：`.venv\Scripts\python.exe tests\test_cutter_profile.py`（7 条，含「改壁厚不动内腔」）。
 
 ## 工作目录脚本
@@ -125,7 +123,7 @@ Read `annotation_overlay.png`、`relief_front.png`、`relief_oblique.png`，确�
 
 - `plan` 只读，输出源→目标、mirror、冲突；确认后再 `apply --plan <plan.json>`。
 - `apply` 只复制原图并建目录，不动收件箱，不覆盖；同名自动 `_v2`。
-- 印章线：`collect --plan <plan.json> --item <款式> --model-dir "print\jobs\<job>" --record-dir "out\<job>"`。
+- 印章线：`collect --plan <plan.json> --item <款式> --model-dir "print\jobs\<job>" --record-dir "out\<job>" --prefix-models --move-models`。
 - 宠物浮雕：`collect --plan <plan.json> --item <款式> --source-dir "<reliefgen 输出目录>"`（STL 与记录同目录）。
-- `collect` 把可打印件收进 `打印模型\`，其余记录进 `_记录\`。
+- `collect` 把可打印件收进 `打印模型\`，其余记录进 `_记录\`；`--prefix-models` 落地改名 `<item>_base/_cutter/_plate.stl`，`--move-models` 移动而非复制（省 200MB 冗余，`run_batch` 默认两个都开）。
 - `migrate-plan --repo . --root work` 只出报告；`migrate-apply --plan ...` 只复制、不删旧件。
