@@ -2,6 +2,33 @@
 
 > 只记「改了什么 + 为什么」。现状看 `README.md`，历史细节留在这里，避免 README 膨胀。
 
+## v11.30 · 2026-12-02 · 切模改「薄刃 + 厚身」+ 剖面反测工具
+
+- 需求：客户「切模太薄，网上推荐什么参数」。检索主流口径：刃/切墙 0.6–1.2（>1.5 会压面团不是切开）、主体壁 1.2–1.6、翼缘唇边 3–4 宽 × 2 厚，刚度主要来自唇边。客户选定「采用 1 和 2」：翼缘加厚到 2.0、刃段保持 3mm、台阶不做 45° 倒角。
+- 默认值改为 **刃 0.8 × 最上 3mm / 主体壁 1.6 / 翼缘 4.0×2.0 / 总高 15**（`--cutter-edge 0.8 --cutter-wall 1.6 --cutter-flange-t 2.0`）；`build_cutter()` 默认值与 docstring、argparse help、MANIFEST 文案同步。旧默认「全高 1.0 等厚」是两头都不占：刃比推荐钝 25%、身子只有推荐的一半。
+- **铁律不变**：改厚度只往外长，内腔（= `--size`）一动不动，所以换壁厚不必重出 `base.stl`。house 重出 v17：内腔 101.6×101.29 不变、最大外径 104.8、翼缘 112.8×112.49、9.91cm³、74,732 面、水密；`base.stl` 57,412 面/26.66cm³ 完全未变。
+- 新增 `src/tools/cutter_profile.py`：从 `cutter.stl` 反测真实剖面（三段厚度、台阶高度、内腔包围盒、最大外径、体积）。量法：切片 + **按面法向与径向点积判内外壁** + 极角自适应分箱；纯按半径排序会把异形轮廓读错（1.6 读成 1.15），固定 1440 箱在粗网格上会读 0。
+- 新增 `tests/test_cutter_profile.py`（7 条，`python tests\test_cutter_profile.py`）：水密、内腔不动、三段厚度、台阶位置、体积对解析式、改壁厚不动内腔、measure 内腔口径。
+- 文档同步：`SKILL.md` 切模剖面节 + 核验红线（出件后必反测）+ 资源表、新增 `references/cutter-profile.md`、`references/pipeline-commands.md` 反测命令节、`README.md` 工具表、`guides/parts.md` 尺寸链、`guides/design-rules.md` 第 4 节、`guides/printing.md`。
+
+## v11.29 · 2026-12-02 · potrace 矢量化入主线（保线宽、直边不弯）
+
+- 需求：客户「PNG 转高质量 SVG、保留原线宽、线条平滑圆润、直边不许做弯、花瓣 17 等径、面数要高」。根因查明：`raster_to_svg` 的骨架重绘（`skeletonize` 取中心线再圆盘盖回）在水墨中线本就 ±1px 摆动，重绘后笔画两侧跟着摆、端头成球头，笔画边界抖动 **203.8 → 365.4°/mm（1.8×）**。问题在源头，不在矢量化参数。
+- 新增 `--vectorize {contour,potrace}`（默认 `contour` 保持向后兼容）+ `--potrace-bin/-alpha/-opt-tol/-chord/-turd`；potrace 1.16 固化进 `tools/potrace/`（含 mkbitmap、COPYING、README）。命令 `potrace -b svg -a 1.0 -O 0.2 -t <turd>`，`--scale 2~4` 补分辨率、`--potrace-chord 0.002`。
+- 两个坑：potrace 把所有子路径塞进同一个 `<path>`，须按 `M/Z` 切；`scale(0.1,-0.1)` 的 y 轴本来就是「上为正」，不要再翻转。
+- 三条路线横评（转折°/mm · 直边占比 · 面数）：上传件 23.9 / 2.4% / 3.2万；v13 灰度 4× 26.0；**v14 同参细弦 27.0 / 18.6% / 5.9万**；v16 端到端（17 瓣 PNG）**26.0 / 21.2% / 5.7万**。二值图放大反而炸到 234°（放大台阶），已否决。
+- 回归 `tests/test_vectorize_potrace.py` 四条：正方形四边仍落 0/90°、直角没被磨圆、正圆不起疙瘩（径向极值 6 个 vs 描边引擎 263 个）、孔洞不丢。
+- 文档：`SKILL.md` 硬门槛第 11/12/13 条 + description 触发词、新增 `references/vectorize-potrace.md`、`references/monoline-source.md` 路线表、`references/pipeline-commands.md`（顺带把 `--px 3000` 统一改 2000，与红线一致）、`raster_to_svg.py` 文件头加适用边界警告。
+
+
+## v11.28 · 2026-12-01 · 新增花瓣稿 PNG（petal_crop）：等径 17 瓣 + 花瓣裁切，每套件必出
+
+- 需求：用户要「去黑边 + 按标准等径花瓣裁切」，并定为长期口径——**一律 17 瓣**，源稿是 16/18/其它也改成 17；以后每套模型都要带这套图。
+- 新增 `src/tools/petal_crop.py`：找外框环 → 极坐标测峰/谷与相位 → `build_scallop_polygon` 重建等径花瓣（圆、相位对齐原稿）→ 原图擦掉外框环 + 底色拉白 → 以花瓣多边形为画布边界紧裁 → 2000×2000。两类产出：A 带均匀黑线（黑线用「到边界内向距离 ≤ 线宽」画，抗锯齿边不露白）、B 无黑线白花瓣；各出透明底 + 白底，另出 `_preview.png`（四栏对照）、`_fit.png`（红线叠原稿）、`petal_crop_report.json`。
+- 三个踩坑（已写进 skill `references/petal-crop.md`）：① 瓣数自动检测在瓣距不均时不可靠（house 一份稿读到 15/16/18 三种），故写死 17；② RGBA 缩放不预乘 alpha 会出白晕/黑边与 2–3px 鬼影，`resize_rgba_pm()` 统一处理，预览也必须先缩后合成；③ 源稿底色常是 253/254，不拉白会在花瓣内留弧状鬼影。另：B 类删了外框线，直接喂管线会 `no_frame` 退化圆底，出模用 A 类。
+- 实测 4246454365 三款（house 16→17、santa 18→17、tree 17）：振幅 6.4–6.8%，线宽 10.8–12.0px，图案余量 22px，透明占比 ~24–25%，重建后峰半径 CV 与角间距 CV 均为 0。
+- 口径同步：`SKILL.md` 硬门槛第 12 条 + 新增「花瓣稿 PNG（每套件必出）」节 + 核验红线 + 资源表、新增 `references/petal-crop.md`、`references/pipeline-commands.md` 命令节、`guides/design-rules.md` 第 6 条、`guides/output-layout.md` 原始图目录、`README.md` 工具表。
+
 ## v11.27 · 2026-11-28 · 修「0.8mm 字母变形」：工作分辨率 3× + 半径平滑 + 多边形简化
 
 - 现象：用户指出 0.8mm 版字母发毛、转角变形，怀疑是模型/切片设置。

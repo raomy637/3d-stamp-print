@@ -16,6 +16,7 @@ work/
 ```
 
 - `打印模型/` 只放 `base.stl`、`cutter.stl`、`plate.stl`（印章；`plate` = 两件同一文件）或 `outline.stl`、`lid.stl`（宠物浮雕）。
+- `原始图/` 除原稿外还放每套必出的花瓣稿 PNG（`<名>_petals_{line,line_white,noline,noline_white,preview,fit}.png` + `petal_crop_report.json`，17 瓣等径，见 skill `references/petal-crop.md`）。
 - 报告、`preview.png`、`model.html`、`frame_check.png`、`validation.json` 等进同级 `_记录/`。
 - 归类用 `workspace.py`：`plan`（只读）→ `apply`（复制原图）→ 预览 → `collect`（收 STL 与记录）。
 - `work/` 已 gitignore；交付件不进 git。

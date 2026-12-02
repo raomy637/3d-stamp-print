@@ -31,7 +31,7 @@ python src\stamp_pipeline.py --input inputs\bakers_framed.png --out out\bakers_c
 | `src/make_print_index.py`      | 扫 `print/` 生成根目录 `PRINT.md`（旧批次打印总表，兼容 `jobs/<批次>/<单号>/` 两级） |
 | `src/batch_molds.py`           | 批量出模：清单 CSV → 并行 N 路 → 配对目录 + 批次 `INDEX.md` / `batch.json`                                                                                            |
 | `src/viewer/make_viewer.py`    | 把 STL 打包成单文件离线 HTML 预览（可带边框 / 手柄；默认叠放装配视角）                                                                                            |
-| `src/tools/`                   | `handle_layer_test.py` 层高对比件・`preview_handle_batch.py` 联排俯视图・`preview_handle_styles.py` 三款剖面・`handle_compare_board.py` 手感对比板 |
+| `src/tools/`                   | `petal_crop.py` 花瓣稿 PNG（17 瓣等径 + 裁切，A 带黑线 / B 无黑线，每套必出）・`raster_to_svg.py` 位图封顶・`svg_shrink.py` 矢量收缩・`monoline_normalize.py` 细线归一・`cutter_profile.py` 切模剖面反测（三段厚度/台阶/内腔）・手柄对比件三支 |
 | `work/`                        | 现行数据根：`打样/`、`订单/<日期>/<单号>/`、`_inbox/`、`_实验/`、`_归档/`；已 gitignore |
 | `print/`                       | 旧批次可打印件：`standard/` 标准手柄、`jobs/<job>/` 单套、`test/` 实验件 |
 | `out/`                         | 旧批次记录：`<job>/` 报告/预览/HTML、`handles/`、`_archive/` |
@@ -110,12 +110,12 @@ python src\batch_molds.py --batch xmas40 --list inputs\batch_xmas40.csv --limit 
 | `--cutter-engine`      | mesh       | 边框引擎：`mesh` 0.5s 水密；`scad` nightly 0.4s 但非水密，固定 mesh |
 | `--cavity-draft`       | 5.0        | 凹模槽壁外张锥度 °；0 = 垂直墙（会拽断细线）；阶梯段数由 `--cavity-segments` 控制 |
 | `--margin`             | 1.2        | 底面轮廓相对图案外扩的边距 mm                                          |
-| `--cutter-wall`        | 1.0        | 单壁边框的墙厚 mm（定稿：主体与刃口同厚，不再分两种厚度）；≥1.5 会挤压面团           |
+| `--cutter-wall`        | 1.6        | 主体壁厚 mm（刃口后面那段；0.4 喷嘴 4 条 0.42 墙正好 1.6，刚性靠它）。>1.5 只做身、不能当刃 |
 | `--cutter-height`      | 15         | 边框总高 mm = 切割高度，定稿 15（1.5cm）；旧默认 12 已废                |
-| `--cutter-edge`        | 1.0        | 刃口厚度 mm；定稿与 `--cutter-wall` 同值 = **单壁**（外壁不再收薄，切口更结实）     |
+| `--cutter-edge`        | 0.8        | 刃口厚度 mm（翻转后切面团那面；主流 0.6–1.0，越薄切得越干净）                |
 | `--cutter-edge-mode`   | vertical   | 刃口形态：`vertical` 外壁一次收薄后垂直到底（零斜面）；`taper` 旧 8 段阶梯（已弃）  |
-| `--cutter-edge-h`      | 3.0        | 薄刃段高度 mm（翻转后就是切进粘土的深度）                                    |
-| `--cutter-flange-w/-t` | 4.0 / 1.6  | 底部翼缘宽 / 厚 mm（贴床防翘 + 翻过来当握边）                               |
+| `--cutter-edge-h`      | 3.0        | 薄刃段高度 mm（翻转后就是切进粘土的深度，主流 3–4）                           |
+| `--cutter-flange-w/-t` | 4.0 / 2.0  | 底部翼缘宽 / 厚 mm（贴床防翘 + 翻过来当握边；刚度有一半来自这圈唇边）              |
 | `--cutter-clearance`   | 0.8        | 底模与边框内腔的单边间隙 mm（0.4 打完实测卡死，0.8 才有净间隙）                 |
 | `--no-cutter`          | 关          | 不出边框 STL                                                  |
 | `--print-dir`          | print      | 可打印 STL 落到哪个目录                                            |
@@ -156,13 +156,13 @@ python src\batch_molds.py --batch xmas40 --list inputs\batch_xmas40.csv --limit 
 
 | 项       | 值                                     |
 | ------- | ------------------------------------- |
-| 内腔      | `--size`（= 切出来的粘土尺寸）                  |
-| 墙厚 / 总高 | 1.0 / 15mm（翼缘 1.6 → 主体到 12 → 刃口段到 15，**上下同厚**） |
-| 刃口      | 1.0mm = 与主体同厚，内壁和外壁都不收，零斜面（`--cutter-edge-mode vertical`） |
-| 翼缘      | 4.0 × 1.6mm，贴床防翘 + 翻过来当握边             |
-| 网格      | 95.4×95.4×15mm、17.7k 面、水密、6.33 cm³     |
+| 内腔      | `--size`（= 切出来的粘土尺寸），全程不缩                    |
+| 剖面      | 刃 0.8 × 最上 3mm → 主体壁 1.6（翼缘面到 12）→ 刃口段 12–15，**上薄下厚** |
+| 刃口      | 0.8mm，`--cutter-edge-mode vertical` 零斜面；薄才切得干净，刚性由后面 1.6 的主体壁给 |
+| 翼缘      | 4.0 × 2.0mm，贴床防翘 + 翻过来当握边（刚度有一半来自这圈）       |
+| 网格      | house 101.6 件：内腔 101.6×101.3、外径 104.8、翼缘 112.8、74.7k 面、水密、9.91 cm³ |
 
-边框与底模不连在一起：边框只有一圈 1.0mm 单壁（主体与刃口同厚，不再分薄刃），负责切出粘土外形；底模负责压图案，两件靠 0.8mm 环隙对位。使用顺序：边框扣在粘土上压到底 → 底模图案朝下滑进内腔 → 手掌压手柄 → 连边框一起拿起，粘土留桌上。参数出处见 [guides/parts.md](guides/parts.md)。
+边框与底模不连在一起：边框是「薄刃 + 厚身 + 厚唇边」三段的独立切模，负责切出粘土外形；底模负责压图案，两件靠 0.8mm 环隙对位。使用顺序：边框扣在粘土上压到底 → 底模图案朝下滑进内腔 → 手掌压手柄 → 连边框一起拿起，粘土留桌上。**改厚度只往外长，内腔不许动**（内腔 = 成品尺寸，也是底模的唯一依据，所以换壁厚不用重出底模）。参数出处见 [guides/parts.md](guides/parts.md)。
 
 ## 工艺口径（2026-11-25 定稿四条 + 2026-11-27 线宽条，出件前先确认）
 

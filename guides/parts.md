@@ -17,8 +17,9 @@
 ```
 --size 85          = 边框内腔（= 切出来的粘土外形）
 底模外形 83.4      = size - 2 * cutter_clearance(0.8)   ← 单边 0.8 环隙
-边框外形 95.0      = size + 2 * (wall 1.0 + flange 4.0)
-边框高   15        = 1.6→12.0 主体 + 12.0→15.0 刃口段（两段同厚 = 单壁）
+边框外形 96.8      = size + 2 * (wall 1.6 + flange 4.0)
+边框翼缘 4.0 宽 × 2.0 厚，内腔面到翼缘外沿 = wall 1.6 + flange 4.0
+边框高   15        = 0→2.0 翼缘 + 2.0→12.0 主体(1.6) + 12.0→15.0 刃口段(0.8)
 ```
 
 底模外形的算法：**先定内腔（= 剪影外扩 margin），底模由内腔再向内缩 clearance**。旧做法是"剪影外扩两次"各自求底模和内腔，两次独立外扩会在线宽窄于外扩量的 V 尖处跨接闭合，底模却保留 V 尖，于是窄缝处环隙从 0.8mm 跳到 3.5mm —— 这就是"外轮廓和底模对不上"的根因（2026-11-25 用 angel_dog 定量确认并修掉，改后全边界 100% 命中 0.80mm）。
@@ -29,12 +30,14 @@
 
 | 参数 | 取的值 | 依据 |
 |---|---|---|
-| `--cutter-height` | 15 | 定稿切割高度 1.5cm（用户口径）；主流区间 12–15mm。[MakerWorld: Cookie Cutter and Stamp Generator 2.0.1](https://makerworld.com/en/models/2466419-cookie-cutter-and-stamp-generator-2-0-1) |
-| `--cutter-wall` | 1.0 | 单壁定稿：0.8–1.2 是干净切口的区间，取 1.0 与刃口同厚，整圈一个厚度好打印也更抗压 |
-| `--cutter-edge` | 1.0 | 定稿不再做 0.4 薄刃（薄刃一碰就崩、且外侧两种厚度手感不一致）；要薄刃仍可显式传 0.4 找回旧版 |
-| `--cutter-flange-w/t` | 4.0 / 1.6 | 底部翼缘（brim）：扩大贴床面积防翘边，翻过来还是手掌的按压台面。[MakerWorld: Ultimate Cookie Cutter](https://makerworld.com/en/models/2249022-ultimate-cookie-cutter-over-35-shapes-any-size) |
+| `--cutter-height` | 15 | 定稿切割高度 1.5cm（用户口径）；主流区间 10–15mm（厚姜饼 15–20）。[MakerWorld: Cookie Cutter and Stamp Generator 2.0.1](https://makerworld.com/en/models/2466419-cookie-cutter-and-stamp-generator-2-0-1) |
+| `--cutter-edge` | 0.8 | 切割边主流 0.6–1.0，0.8 是 2 条 0.42 墙；**1.5 以上会把面团压扁而不是切开**。[3Dprintsy 生成器默认 0.8](https://3dprintsy.com/tools/cookie-cutter-generator/) · [BakeFinder 甜点区 0.8–1.2](https://bakefinder.com.au/custom-cookie-cutter-design-wall-thickness-height/) |
+| `--cutter-wall` | 1.6 | 刃口后面撑刚性的主体壁，主流 1.2–1.6，0.4 喷嘴 4 条墙正好 1.6。[3Dprintsy 默认 1.6](https://3dprintsy.com/tools/cookie-cutter-generator/) · [Creality ≥1.2 才耐用](https://www.creality.com/blog/how-to-make-3d-printed-cookie-cutters) |
+| `--cutter-flange-w/t` | 4.0 / 2.0 | 底部翼缘（brim）：扩大贴床面积防翘边，翻过来还是手掌的按压台面，**刚度有一半来自这圈**。[SupaVoxel: 3mm 唇边给了大部分刚性](https://supavoxel.com/tools/cookie-cutter-generator) |
 
-刃口段 3mm：外表面一次性收薄到 `--cutter-edge` 后垂直到底（`vertical`）；当它与 `--cutter-wall` 同值时外壁全程一条直线。**内腔全程不缩**，所以切出来的尺寸恒等于 `--size`。
+刃口段 3mm：外表面一次性收薄到 `--cutter-edge` 后垂直到底（`vertical`）。台阶在 z=12，朝上打印不需要支撑。**内腔全程不缩**，所以切出来的尺寸恒等于 `--size`；要改厚度只能往外长，底模不受影响。
+
+为什么不做"整条 1.0 等厚"（2026-11 以前的定稿）：那样刃比推荐钝 25%、身子只有推荐的一半，两头都不占。薄刃 + 厚身是两个诉求交给两个尺寸，不用折中。
 
 ## 打印朝向（三件各不相同）
 
@@ -44,7 +47,7 @@
 | 边框 | **翼缘贴床、刃口朝上** | 无 | 刃口朝下会悬空 12mm；打完翻过来用，翼缘正好当握边 |
 | 手柄 | 底盘贴床、直立 | 无 | 底盘 φ15 落地稳，25mm 高不到倒 |
 
-边框记得开 **brim（3–5mm）**：翼缘虽然已经加宽了贴床面积，但 1.0mm 单壁的大周长件在 P1S 上仍可能局部起翘。
+边框记得开 **brim（3–5mm）**：翼缘虽然已经加宽了贴床面积，但 1.6mm 主体的 15mm 高环件在 P1S 上仍可能局部起翘。
 
 ## 装配流程
 
