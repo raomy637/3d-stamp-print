@@ -168,6 +168,8 @@ def collect_item(item: dict, base: Path, args) -> dict:
     # 记录本来就在 _记录/，只登记不复制
     for f in sorted((base / "_记录").rglob("*")):
         if f.is_file() and f.name not in {f"{k}.stl" for k in MODEL_KINDS}:
+            if f.name.startswith("."):
+                continue
             if any(part in {"print", "__pycache__"} for part in f.relative_to(base / "_记录").parts):
                 continue
             records.append(f.relative_to(base).as_posix())
@@ -327,6 +329,20 @@ def prefix_records(items: list[dict], base_root: Path) -> dict:
                 dst.unlink()
             src.rename(dst)
             n += 1
+        # manifest 是在改名之前收集的，改名后按实际文件刷新一次
+        man = base_root / it["item"] / "manifest.json"
+        if man.is_file():
+            data = json.loads(man.read_text(encoding="utf-8"))
+            records = [
+                f.relative_to(base_root / it["item"]).as_posix()
+                for f in sorted(rec.rglob("*"))
+                if f.is_file() and not f.name.startswith(".")
+                and not any(part in {"print", "__pycache__"} for part in f.relative_to(rec).parts)
+            ]
+            for entry in data.get("items", []):
+                if entry.get("item") == it["item"]:
+                    entry["records"] = records
+            man.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return {"files": n}
 
 
@@ -414,7 +430,7 @@ def build_index(items: list[dict], rows: list[dict], base_root: Path, plan: dict
             continue
         im = Image.open(p).convert("RGB")
         im.thumbnail((cell - 8, cell // 3 - 8), Image.LANCZOS)
-        cx, cy = divmod(i, cols)
+        cy, cx = divmod(i, cols)      # divmod 返回 (行, 列)，这里要的是 (列, 行)
         sheet.paste(im, (cx * cell + 4, cy * (cell // 3 + 26) + 4))
         dr.text((cx * cell + 4, cy * (cell // 3 + 26) + cell // 3 - 12),
                 f"{it['item']}  {it['size_mm']:g}mm", fill="white")

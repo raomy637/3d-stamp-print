@@ -42,13 +42,24 @@ work/
 | 批次名 | ASCII，无空格 | `20261126_pets` |
 | 打样项目名 | 可中文；空格换 `_` | `天使狗`、`angel_dog` |
 | 订单号 | ASCII；只保留字母数字 `_-.` | `ORD123`、`ETSY-10086` |
-| 款式名 | ASCII；默认取图片 stem | `A_snowman` |
-| 打印件 | `<款式>_<件名>.stl`，件名 `base`/`cutter`/`plate` | `100_shoberts_tree_base.stl` |
+| 款式名 | `<尺寸>_<定制名>`，尺寸由 `size` 自动加 | `10cm_THE_RHEINS`、`7.5cm_THE_FERGUSONS` |
+| 打印件 | `<款式>_<件名>.stl`，件名 `base`/`cutter`/`plate` | `10cm_THE_RHEINS_base.stl` |
 | 日期目录 | `YYYYMMDD`，取开工确认当天 | `20261126` |
 
 - 批次名、订单号、款式名禁止空格与中文，避免切片器和命令行引号问题。
 - 同名目标自动 `_v2`、`_v3`；只对叶子业务目录（项目/订单/款式）加版本，不分裂上层日期。
 - 不覆盖、不删除；需要替换时新建版本并在 manifest 记 `supersedes`。
+
+## 款式命名：定制信息 + 尺寸
+
+订单目录 `<订单号>/<款式>/` 里的 `<款式>` 一律是 `<尺寸>_<定制名>`：
+
+- **尺寸**由 `manifest.csv` 的 `size`（mm）自动换算：`100 → 10cm`、`75 → 7.5cm`、`90 → 9cm`。不要手写进 item，避免和成品尺寸对不上。
+- **定制名**取订单效果图里客户定制的那一行（`THE RHEINS`、`THE ANDREWS FAMILY`），全大写、空格换 `_`、去撇号、`&` 换 `AND`，上限 24 字符。
+- **不许当正名**：`CHRISTMAS` / `XMAS` / `MERRY` / `SANTA` / `SNOWMAN` / `SNOWFLAKE` / `TREE` / `REINDEER` / `GINGERBREAD` / `HOLIDAY` / `BAKING`。这些是图案或问候语，`workspace.py` 直接报错。
+- **纯图案单**（确实没有定制文案）：可以用图案描述，但 manifest 必须写 `name_source=motif`，不能冒充定制名。
+- **同名同尺寸**自动 `_v2`；同名不同尺寸是两套，不合并。
+- 图片文件名（`10cm.png`）不是名字；订单批次没有 `manifest.csv` 时 `plan` 直接拒绝，不再拿图片 stem 兜底。
 
 ## manifest 字段
 
@@ -62,14 +73,14 @@ A_snowman,inputs/snowman.png
 订单批次额外需要订单号：
 
 ```
-order,item,input,size,relief,mode,text,press,quantity
-ORD123,angel_dog,path/angel_dog.png,95,4,sink,yes,flip,1
+order,item,input,size,relief,mode,text,press,quantity,name_source
+ORD123,THE_RHEINS,path/10cm.png,100,4,sink,yes,flip,1,custom
 ```
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
 | `order` | 订单必填 | 订单号；打样忽略 |
-| `item` | 是 | 款式/图案 slug，批次内唯一 |
+| `item` | 是 | **定制名**（不含尺寸），批次内唯一；最终款式名 = `<尺寸>_<item>` |
 | `input` | 是 | 相对收件箱或绝对路径 |
 | `size` | 否 | 成品最长边 mm；印章默认 85（脚本上限 300，4 英寸 = 101.6），宠物浮雕默认 95 且 ≤100 |
 | `relief` | 否 | 凸起高度/槽深 mm；印章默认 2.5（凹模要 2.5 时底板设 4.0），宠物默认 4 |
@@ -77,6 +88,7 @@ ORD123,angel_dog,path/angel_dog.png,95,4,sink,yes,flip,1
 | `text` | 否 | `yes`/`no`；决定默认镜像 |
 | `press` | 否 | `flip`（翻压）/ `direct`（正压）；印章必填 |
 | `quantity` | 否 | 打印份数，默认 1；只记清单，不复制 STL |
+| `name_source` | 否 | `custom`（默认，定制信息）/ `motif`（纯图案单）；`custom` 时节日/图案词会被拒 |
 
 JSON `manifest.json` 至少包含：
 
@@ -89,7 +101,10 @@ JSON `manifest.json` 至少包含：
   "date": "20261126",
   "items": [
     {
-      "item": "angel_dog",
+      "item": "10cm_THE_RHEINS",
+      "custom_name": "THE_RHEINS",
+      "name_source": "custom",
+      "size_label": "10cm",
       "source": "…/input.png",
       "size": 95,
       "relief": 4,
@@ -107,7 +122,7 @@ JSON `manifest.json` 至少包含：
 
 ## 收件箱与归类
 
-- 默认 `<root>\_inbox\<批次名>\`；可附 `manifest.csv`，没有清单时按图片 stem 生成 item。
+- 默认 `<root>\_inbox\<批次名>\`；可附 `manifest.csv`。打样单没有清单时按图片 stem 生成 item；**订单批次必须有清单**，`plan` 不再拿文件名兜底。
 - 归类顺序：先判打样/订单，再判项目名或日期+订单号，最后建款式。
 - 打样转订单：复制 `打印模型/` 与 `_记录/` 到订单目录，`manifest.json` 记 `source_sample`；不重新生成。
 - `_inbox` 只读；任何情况下不移动、不改名、不删除用户原图。
