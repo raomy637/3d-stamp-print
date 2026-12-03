@@ -761,31 +761,48 @@ def render_top(base, pattern, base_t, relief, ppm, rim_w, rim_h, sink=False,
 
     hfield = np.zeros((H, W), dtype=np.float32)
 
-    def fill(g, value):
+    def ring_mask(g):
         from skimage.draw import polygon as sk_poly
         pts = np.array(to_px(g), dtype=float)
+        m = np.zeros(hfield.shape, dtype=bool)
         r, c = sk_poly(pts[:, 1], pts[:, 0], shape=hfield.shape)
-        hfield[r, c] = value
+        m[r, c] = True
+        return m
+
+    def fill(g, value):
+        hfield[ring_mask(g)] = value
+
+    def fill_parity(polys, inside_value, hole_value=None):
+        """按奇偶规则填充：外轮廓+内环全部参与奇偶判断。
+
+        实心小件（眼睛/鼻子/笑脸）常嵌在别的形状的白洞内部，逐环顺序填色
+        会互相覆盖；奇偶规则天然恢复正确嵌套，与遍历顺序无关。
+        """
+        depth = np.zeros(hfield.shape, dtype=np.int16)
+        for poly in polys:
+            depth += ring_mask(poly.exterior)
+            for ring in poly.interiors:
+                depth += ring_mask(ring)
+        if hole_value is not None:
+            hfield[(depth > 0) & (depth % 2 == 0)] = hole_value
+        hfield[depth % 2 == 1] = inside_value
 
     rim_z = base_t + relief + rim_h if rim_w > 0 else 0.0
     if sink:
         rim_z = base_t + rim_h
     inner = base.buffer(-rim_w) if rim_w > 0 else None
 
-    for poly in (base.geoms if isinstance(base, MultiPolygon) else [base]):
-        if sink:
-            fill(poly.exterior, (base_t + rim_h) if rim_w > 0 else base_t)
-        else:
-            fill(poly.exterior, rim_z if rim_w > 0 else base_t)
-        for ring in poly.interiors:
-            fill(ring, 0.0)
+    base_polys = base.geoms if isinstance(base, MultiPolygon) else [base]
+    if sink:
+        fill_parity(base_polys,
+                    (base_t + rim_h) if rim_w > 0 else base_t, 0.0)
+    else:
+        fill_parity(base_polys, rim_z if rim_w > 0 else base_t, 0.0)
     if inner is not None and not inner.is_empty:
         for poly in (inner.geoms if isinstance(inner, MultiPolygon) else [inner]):
             fill(poly.exterior, base_t)
-    for poly in (pattern.geoms if isinstance(pattern, MultiPolygon) else [pattern]):
-        fill(poly.exterior, base_t - relief if sink else base_t + relief)
-        for ring in poly.interiors:
-            fill(ring, base_t)
+    pat_polys = pattern.geoms if isinstance(pattern, MultiPolygon) else [pattern]
+    fill_parity(pat_polys, base_t - relief if sink else base_t + relief, base_t)
     # 环形沉台（--pocket）：俯视画成一圈浅槽，深度按 dep 扣
     for cx, cy, rin, rout, dep in (pockets or []):
         c = Point(cx, cy)
