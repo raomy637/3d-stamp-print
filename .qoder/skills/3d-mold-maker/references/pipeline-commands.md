@@ -122,6 +122,7 @@ Read `annotation_overlay.png`、`relief_front.png`、`relief_oblique.png`，确�
 ```
 
 - `plan` 只读，输出源→目标、mirror、冲突；确认后再 `apply --plan <plan.json>`。
+- 订单 `item` 必须写在 manifest 里，`workspace.py` 自动拼成 `<尺寸>_<定制名>`（`10cm_THE_RHEINS`）；图片文件名兜底已禁用，泛词（`CHRISTMAS`/`SANTA`/`TREE`）直接报错。
 - `apply` 只复制原图并建目录，不动收件箱，不覆盖；同名自动 `_v2`。
 - 印章线：`collect --plan <plan.json> --item <款式> --model-dir "print\jobs\<job>" --record-dir "out\<job>" --prefix-models --move-models`。
 - 宠物浮雕：`collect --plan <plan.json> --item <款式> --source-dir "<reliefgen 输出目录>"`（STL 与记录同目录）。

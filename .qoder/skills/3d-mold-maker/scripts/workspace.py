@@ -28,6 +28,13 @@ from pathlib import Path
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff"}
 SKIP_PARTS = {"__pycache__", ".cache", ".git"}
 ASCII_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SIZE_PREFIX_RE = re.compile(r"^(\d+(?:\.\d+)?)CM_(.+)$")
+# 这些词是图案名/节日问候，不是客户定制信息，不能单独当款式名
+GENERIC_NAME_TOKENS = {
+    "CHRISTMAS", "XMAS", "MERRY", "SANTA", "SNOWMAN", "SNOWFLAKE", "TREE",
+    "REINDEER", "GINGERBREAD", "HOLIDAY", "BAKING",
+}
+ITEM_NAME_MAX = 24
 STAMP_MODELS = ("base.stl", "cutter.stl", "plate.stl")
 PET_MODELS = ("outline.stl", "lid.stl")
 PET_RECORD_MODELS = ("positive_reference.stl", "detail_coupon.stl")
@@ -42,6 +49,7 @@ HEADER_ALIASES = {
     "text": {"text", "文案", "文字"},
     "press": {"press", "按压", "压法"},
     "quantity": {"quantity", "qty", "数量", "份数"},
+    "name_source": {"name_source", "命名来源", "名字来源"},
 }
 
 
@@ -83,6 +91,49 @@ def safe_project(value: str, field: str) -> str:
     if not text or text in {".", ".."} or any(ch in text for ch in '<>:"/\\|?*'):
         die(f"{field} contains a path separator or is empty: {value!r}")
     return text
+
+
+def size_label(size_mm: float) -> str:
+    """成品尺寸标签：100 → 10cm，75 → 7.5cm，90 → 9cm。"""
+    value = float(size_mm) / 10.0
+    if abs(value - round(value)) < 1e-9:
+        text = f"{int(round(value))}"
+    elif abs(value * 10 - round(value * 10)) < 1e-9:
+        text = f"{value:.1f}"
+    else:
+        text = f"{value:g}"
+    return f"{text}cm"
+
+
+def slug_custom_name(value: str) -> str:
+    """客户定制信息 → 大写 ASCII slug：THE ANDREWS FAMILY → THE_ANDREWS_FAMILY。"""
+    text = value.strip().upper().replace("&", " AND ")
+    text = text.replace("'", "").replace("’", "")
+    text = re.sub(r"[^A-Z0-9]+", "_", text).strip("_")
+    return re.sub(r"_+", "_", text)
+
+
+def compose_item(name: str, size_mm: float, name_source: str = "custom") -> tuple[str, str]:
+    """款式名 = <尺寸>_<定制名>，尺寸由 size 自动加，避免漏标 / 标错。"""
+    if name_source not in {"custom", "motif"}:
+        die(f"name_source must be custom/motif: {name_source!r}")
+    label = size_label(size_mm)
+    slug = slug_custom_name(name)
+    existing = SIZE_PREFIX_RE.match(slug)
+    if existing:
+        if f"{existing.group(1)}CM" != label.upper():
+            die(f"item size prefix {existing.group(1)}cm does not match size={size_mm:g}mm ({label})")
+        slug = existing.group(2)
+    if not slug:
+        die("item/custom name is empty after cleaning")
+    if len(slug) > ITEM_NAME_MAX:
+        die(f"custom name too long ({len(slug)} > {ITEM_NAME_MAX}): {slug}")
+    if name_source == "custom":
+        generic = set(slug.split("_")) & GENERIC_NAME_TOKENS
+        if generic:
+            die(f"item looks like a motif/greeting, not the order's custom text: {sorted(generic)} in {slug!r}; "
+                "use the personalized line from the order image (THE_RHEINS) and set name_source=motif only for generic designs")
+    return f"{label}_{slug}", slug
 
 
 def parse_text(value: str | None, field: str, required: bool) -> bool:
@@ -190,10 +241,12 @@ def build_item(raw: dict, args, inbox: Path) -> dict:
         if not order:
             die(f"order is required for every row (line {raw.get('_line')})")
         require_ascii(order, "order")
-    item = (raw.get("item") or "").strip()
-    if not item:
+    item_raw = (raw.get("item") or "").strip()
+    if not item_raw:
         die(f"item is required for every row (line {raw.get('_line')})")
-    require_ascii(item, "item")
+    name_source = (raw.get("name_source") or "custom").strip().lower()
+    if name_source not in {"custom", "motif"}:
+        die(f"name_source must be custom/motif: {name_source!r} (line {raw.get('_line')})")
 
     source_text = (raw.get("input") or "").strip()
     if not source_text:
@@ -229,10 +282,20 @@ def build_item(raw: dict, args, inbox: Path) -> dict:
         mirror = press == "flip"
         reason = f"press={press} overrides text default"
 
+    if args.kind == "order":
+        # 订单：<尺寸>_<定制名>；尺寸由 size 自动加
+        item, custom_name = compose_item(item_raw, size, name_source)
+    else:
+        item = require_ascii(item_raw, "item")
+        custom_name = item
+
     quantity = parse_int(raw.get("quantity"), 1, "quantity")
     return {
         "order": order if args.kind == "order" else None,
         "item": item,
+        "custom_name": custom_name,
+        "name_source": name_source,
+        "size_label": size_label(size),
         "source": str(source),
         "source_size": source.stat().st_size,
         "source_sha256": sha256_file(source),
@@ -270,6 +333,9 @@ def command_plan(args) -> None:
         images = scan_images(inbox)
         if not images:
             die(f"no images found in {inbox}")
+        if args.kind == "order":
+            die("order batch needs --manifest with an item column: 款式名取订单图的定制信息，"
+                "不能再用图片文件名（10cm.png）兜底")
         rows = []
         for path in images:
             rows.append({
@@ -353,11 +419,13 @@ def command_plan(args) -> None:
     if date:
         print(f"处理日期：{date}")
     print()
-    print("| 订单 | 款式 | 镜像 | 尺寸/浮雕 | 目标 |")
-    print("|---|---|---|---|---|")
+    print("命名：`<尺寸>_<定制名>`，尺寸由 size 自动加（如 `10cm_THE_RHEINS`）；定制名取订单图的客户信息行。")
+    print()
+    print("| 订单 | 款式 | 命名来源 | 镜像 | 尺寸/浮雕 | 目标 |")
+    print("|---|---|---|---|---|---|")
     for item in items:
         order = item["order"] or "-"
-        print(f"| {order} | {item['item']} | {item['mirror']} | "
+        print(f"| {order} | {item['item']} | {item.get('name_source', '-')} | {item['mirror']} | "
               f"{item['size_mm']:g}/{item['relief_mm']:g} | `{item['target_base']}` |")
     print()
     print(f"共 {summary['items']} 项，{summary['orders']} 个订单，"
@@ -424,6 +492,9 @@ def command_apply(args) -> None:
             "items": [
                 {
                     "item": item["item"],
+                    "custom_name": item.get("custom_name", item["item"]),
+                    "name_source": item.get("name_source", "custom"),
+                    "size_label": item.get("size_label") or size_label(item["size_mm"]),
                     "source": Path(item["image_target"]).relative_to(base).as_posix(),
                     "source_sha256": item["source_sha256"],
                     "size_mm": item["size_mm"],

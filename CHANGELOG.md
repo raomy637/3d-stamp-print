@@ -2,6 +2,16 @@
 
 > 只记「改了什么 + 为什么」。现状看 `README.md`，历史细节留在这里，避免 README 膨胀。
 
+## v11.32 · 2026-12-03 · 订单款式名改为「尺寸_定制名」（10cm_THE_RHEINS）
+
+- 需求：客户「每个模型的文件夹名字用订单图里的定制信息，不要 Christmas / Santa 之类文案，并且把尺寸标上」；确认口径：**尺寸在前、客户名全大写、旧批次不动**。
+- 新口径：订单款式名 = `<尺寸>_<定制名>`，如 `10cm_THE_RHEINS`、`7.5cm_THE_FERGUSONS`、`9cm_THE_ANDREWS_FAMILY`。尺寸由 manifest 的 `size` 自动换算（`100→10cm`、`75→7.5cm`、`90→9cm`），不手写；定制名取订单图客户信息行，全大写、空格换 `_`、`&`→`AND`、去撇号、≤24 字符。
+- `workspace.py` 新增 `size_label()` / `slug_custom_name()` / `compose_item()`；订单批次无 `manifest.csv` 时不再拿图片 stem 兜底（`10cm.png` 不会再变成 `10cm`）；`name_source=custom` 时 `CHRISTMAS`/`XMAS`/`MERRY`/`SANTA`/`SNOWMAN`/`SNOWFLAKE`/`TREE`/`REINDEER`/`GINGERBREAD`/`HOLIDAY`/`BAKING` 直接报错，纯图案单必须显式 `name_source=motif`。
+- `plan` 表新增「命名来源」列并打印命名口径；`manifest.json` 落 `custom_name` / `name_source` / `size_label`，便于以后筛选纯图案单。
+- 新增 `tests/test_item_naming.py`（尺寸换算、大小写/标点清洗、已带前缀不重复、前缀与 size 冲突、泛词拦截、motif 放行、超长、build_item 全链路、打样不受约束），全 PASS。
+- 文档同步：`SKILL.md` 硬门槛第 3 条 + 目录铁律 + 核验红线、`references/folder-layout.md` 命名表与新增「款式命名」节、manifest CSV/JSON 字段、`references/pipeline-commands.md` 工作目录节。
+- 旧批次 `work\订单\20261202\1202_multi` 的 13 套目录不改名，仅新订单生效。
+
 ## v11.31 · 2026-12-02 · 订单批量合流：一条命令 119s 出 13 套，产物带前缀 + 分步计时
 
 - 需求：客户「模型和图都要带前缀」「SVG 有没有落盘」「为什么模型出完还在跑」「要能多任务同时跑，先给方案」。定位三个浪费：STL 写在管线中段（后面还跑 preview/frame_check/report）、collect 把 39 个 STL 再复制一份（约 200MB）、花瓣 13 套串行 68s 且最后还要逐张读预览图。
