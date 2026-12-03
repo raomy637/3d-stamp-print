@@ -143,7 +143,7 @@ work/
 - 订单款式名必须是 `<尺寸>_<定制名>`：尺寸与 manifest 的 `size` 一致、定制名不是节日/图案词；`workspace.py plan` 报错就修 manifest，不手改目录绕过。命名口径跑 `tests\test_item_naming.py`（全 PASS）。
 - 合盘 `plate.stl` 是两个互不相连的水密壳：底模同心套在边框内腔，间隙 = `--cutter-clearance`（默认 0.8mm），面数 = 两件之和；不能焊在一起。
 - 切片口径按线宽路线：粗线存量件 Arachne + **100% 填充（底线）** + 顶壳 ≥6，熨烫关，0.4 喷嘴再加 **8 墙**（0.42×8=3.36mm ≥ 最大笔画 2.8–3.0mm），0.2 喷嘴以 100% 填充为准；monoline 细线件（max ≤1.3mm）默认 2–3 墙 + Arachne 即可，填充随意。
-- 源稿有外框但 `report.json` 的 `frame.reason == "no_frame"` ⇒ 停，修源稿外框（加粗/分离），不交圆底件；monoline 件 `stroke_stats_mm.max > 1.3` ⇒ 停，重画。预览缺部件时以 STL 剖切为准（双环源稿有预览渲染 bug）。
+- 源稿有外框但 `report.json` 的 `frame.reason == "no_frame"` ⇒ 停，修源稿外框（加粗/分离），不交圆底件；monoline 件 `stroke_stats_mm.max > 1.3` ⇒ 停，重画。预览缺部件时以 STL 剖切为准；v11.33 起 `render_top` 改奇偶填充，实心小件（眼/鼻/笑脸）不再被图案白洞盖掉，仍缺则查源稿。
 - potrace 件另加三道：`tests\test_vectorize_potrace.py` 四条全 PASS（直边真直/直角不磨圆/圆不起疙瘩/孔洞不丢）；`report.json` 的 `vectorize.engine == "potrace"`；浮雕顶面边界转折 ≤ 26°/mm（本轮实测：上传件 23.9、v14 27.0、v16 26.0）+ 线宽未变（骨架中位与源稿差 ≤0.05）。量法见 `references/vectorize-potrace.md`。
 - 线宽读数以「骨架中位」为准；`report.json` 的 `stroke_stats_mm` 是每块最大宽度，字母交叉鼓包会抬高（house 封顶件报 max 1.65 而实测中位 1.05）。底座/边框是否镜像不看预览文字朝向猜，按「STL 剖切 vs 源稿图案」覆盖率判定（house 实测：镜像 100%、未镜像 61%），底模正看文字是反的属正常。
 - `raster_to_svg --cap-mm` 出模一律 `--px 2000`：3000px 顶点翻倍会触发 OpenSCAD 并集失败，`cutter/plate` 水密变 False。potrace 路线不受此限（顶点数比描边少一个量级），但 `--scale` 别超过 4。
