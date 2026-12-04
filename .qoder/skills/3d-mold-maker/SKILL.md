@@ -121,7 +121,7 @@ work/
 ## 花瓣稿 PNG（每套件必出）
 
 - 每套件除 STL 外**必须**带 PNG 到该款式 `原始图/`：`<名>_petals_line.png`（等径花瓣+黑线，透明）、`_line_white.png`、`_noline.png`（无黑线白花瓣，透明）、`_noline_white.png`、`_preview.png`（四栏对照），另出 `_fit.png` 与 `petal_crop_report.json`；缺这些图视为未交付。
-- 命令：`.venv\Scripts\python.exe src\tools\petal_crop.py --input <原图> --petals 17 --stem <款式名>`。**一律 17 瓣**（源稿 16/18/其它都改成 17 等径），2000×2000 紧贴花瓣；出模用 A 类，B 类删了外框线直接喂 `stamp_pipeline` 会退化圆底。细节见 `references/petal-crop.md`。
+- 命令：`.venv\Scripts\python.exe src\tools\petal_crop.py --input <原图> --petals 17 --stem <款式名>`。**一律 17 瓣**（源稿 16/18/其它都改成 17 等径），2000×2000 紧贴花瓣；出模用 A 类，B 类删了外框线直接喂 `stamp_pipeline` 会退化圆底。细节见 `references/petal-crop.md`。RGBA 源稿先按 alpha 合成白底再分析（v11.34），透明区不会被当墨线。
 
 ## 线宽与源稿口径
 
