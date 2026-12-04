@@ -166,8 +166,23 @@ def checker(size, cell=10, c1=(214, 214, 214), c2=(246, 246, 246)):
     return im
 
 
+def load_rgb(src: Path) -> Image.Image:
+    """读成白底 RGB：RGBA 源稿先按 alpha 合成到白底。
+
+    RGBA 稿的透明区 RGB 常写成黑色，直接 convert("RGB") 会把它当墨线，
+    外框检测和花瓣裁切都会把整块透明背景算成图案。
+    """
+    im = Image.open(src)
+    if im.mode in ("RGBA", "LA"):
+        rgba = im.convert("RGBA")
+        bg = Image.new("RGB", rgba.size, (255, 255, 255))
+        bg.paste(rgba, mask=rgba.split()[-1])
+        return bg
+    return im.convert("RGB")
+
+
 def process(src: Path, outdir: Path, petals: int, std_px: int, stem: str | None = None):
-    rgb_img = Image.open(src).convert("RGB")
+    rgb_img = load_rgb(src)
     rgb = np.asarray(rgb_img)
     gray = np.asarray(rgb_img.convert("L"))
     h, w = gray.shape
@@ -269,7 +284,7 @@ def process(src: Path, outdir: Path, petals: int, std_px: int, stem: str | None 
 
 def candidate_sheet(src: Path, outdir: Path, n_auto: int):
     """出一张 5 连候选瓣数叠图，人工挑台阶。"""
-    rgb_img = Image.open(src).convert("RGB")
+    rgb_img = load_rgb(src)
     gray = np.asarray(rgb_img.convert("L"))
     m = analyze_frame(gray)
     tiles = []
@@ -310,7 +325,7 @@ def main():
         outdir = Path(args.outdir) if args.outdir else src.parent
         outdir.mkdir(parents=True, exist_ok=True)
         if args.petals_candidates:
-            m = analyze_frame(np.asarray(Image.open(src).convert("L")))
+            m = analyze_frame(np.asarray(load_rgb(src).convert("L")))
             p = candidate_sheet(src, outdir, m["auto_petals"])
             print(f"候选叠图 {p}（自动检出 {m['auto_petals']} 瓣）")
             continue
