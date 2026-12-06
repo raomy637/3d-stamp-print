@@ -21,7 +21,7 @@ description: 3D打印模具制作与批次归档。线稿/文字走本仓库 sta
 10. 线宽路线：粗线存量（切片 100% 填充 + 8 墙）/ monoline 细线（源稿重画 ≈0.9mm，切片默认墙数）。细线路线禁止 `--stroke-cap` 算法收细；订单件改细线风格先给客户确认。判据与源稿要求见 `references/monoline-source.md`。
 11. 位图源稿要「PNG → 高质量 SVG、保原稿线宽、只做平滑」：走 `--vectorize potrace`（直线保直、曲线平滑、不动粗细，potrace 已固化在 `tools\potrace\`）。**禁止**用骨架重绘那套（`--cap-mm` / `cap_stroke_width`）：它把笔画两端做成球头、边界抖动放大 1.8×，客户已明确否决。命令与验收阈值见 `references/vectorize-potrace.md`。
 12. 只有客户明确要「线变细」时才用 `raster_to_svg.py --cap-mm`（只压不涨）；压之前先拿确认，压之后线宽已变，不能再说"保留原稿"。
-13. 花瓣稿 PNG：**每套必出、一律 17 瓣**，见「花瓣稿 PNG」节；漏出即未交付。
+13. 花瓣稿 PNG：**花瓣/异形框件每套必出、一律 17 瓣**，见「花瓣稿 PNG」节；漏出即未交付。**圆底件（--frame-mode ignore）不出花瓣稿**，改为交付圆版预览，批量加 `--no-petals`。
 
 把确认结果原样写进本次 `manifest`；未确认的项不得用默认值偷偷开工。
 
@@ -118,6 +118,15 @@ work/
 - 台阶在 z=12（翼缘贴床打印，刃口朝上，翻过来刃口朝下切）；这个台阶朝上打印，不需要支撑。
 - 出件后**必须**用 `src/tools/cutter_profile.py` 反测三段（读数比名义值高 0.04–0.05mm 属正常），别只看 `report.json` 的应为值。批量时 `run_batch` 自动跑：**每档尺寸抽检 1 件实测**、其余件校验 report 参数，`--profile-all` 逐件实测。见 `references/cutter-profile.md`。
 
+## 圆底件（同一图案改圆形，2026-12-06 定）
+
+- 客户要「同样的图案、圆边」：`--frame-mode ignore` 丢扇贝/异形框，成品是 **φ--size 的圆**，框体不进图案。
+- 留白是**图案外接圆到圆边的等距环**，用 `--round-rim MM` 给值（不传则退化成 `--margin` 1.2，等于贴边）：**8 = 徽章观感**、6 偏满、10 大留白。做法是按外接圆缩放——按方框缩放只保上下不超，对角方向会顶到圆边（2026-12-06 首版 4mm 贴边的根因）。
+- `report.json` 落 `round_rim_mm` / `art_diameter_mm`；`frame.reason = frame_mode_ignore`，**不要**当成源稿没外框的 `no_frame` 去停单。
+- 圆版不出 17 瓣花瓣稿（花瓣稿由扇贝框推出，附上会让客户拿错）：单套跳 `petal_crop.py`，批量 `--no-petals`；验收改实测浮雕最高点外接圆，留白与设定差 ≤0.35mm 才过。
+- 尺寸链不变：内腔 = `--size`，底模按 `cutter_clearance` 内缩（90 → φ88.4）；边框仍走定稿三段剖面。
+- 圆版与花瓣版同图案并存时，各占一个订单目录（如 `12911` 与 `12911_ROUND`），互不覆盖。
+
 ## 花瓣稿 PNG（每套件必出）
 
 - 每套件除 STL 外**必须**带 PNG 到该款式 `原始图/`：`<名>_petals_line.png`（等径花瓣+黑线，透明）、`_line_white.png`、`_noline.png`（无黑线白花瓣，透明）、`_noline_white.png`、`_preview.png`（四栏对照），另出 `_fit.png` 与 `petal_crop_report.json`；缺这些图视为未交付。
@@ -148,7 +157,7 @@ work/
 - 线宽读数以「骨架中位」为准；`report.json` 的 `stroke_stats_mm` 是每块最大宽度，字母交叉鼓包会抬高（house 封顶件报 max 1.65 而实测中位 1.05）。底座/边框是否镜像不看预览文字朝向猜，按「STL 剖切 vs 源稿图案」覆盖率判定（house 实测：镜像 100%、未镜像 61%），底模正看文字是反的属正常。
 - `raster_to_svg --cap-mm` 出模一律 `--px 2000`：3000px 顶点翻倍会触发 OpenSCAD 并集失败，`cutter/plate` 水密变 False。potrace 路线不受此限（顶点数比描边少一个量级），但 `--scale` 别超过 4。
 - 切模件另加两道：`tests\test_cutter_profile.py` 七条全 PASS；`cutter_profile.py` 反测三段单调（翼缘 > 主体 > 刃）、台阶在 `height - edge_h`、内腔包围盒 = `--size`、最大外径 = `size + 2×(wall + flange_w)`。
-- 每套件必须带 6 张花瓣 PNG（A/B 各含白底 + `_preview.png`）；缺则视为未交付。17 瓣等径，透明版 `alpha=0` 占 24–25%，`art_clearance_px ≥ 10`（黑线不吃图案）。
+- 每套件必须带 6 张花瓣 PNG（A/B 各含白底 + `_preview.png`）；缺则视为未交付。17 瓣等径，透明版 `alpha=0` 占 24–25%，`art_clearance_px ≥ 10`（黑线不吃图案）。**例外：圆底件不出花瓣稿**，改为校验「无 petals 图 + 圆边留白实测 8±0.35mm」。
 - 失败就停，交付错误信息与已生成文件路径，不强行输出。
 - 不把试模授权当客户审稿；不宣称实物打印、脱模、收缩已验证。
 

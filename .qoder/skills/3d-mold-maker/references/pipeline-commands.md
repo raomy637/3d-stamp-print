@@ -44,6 +44,20 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 - 输出：`print\jobs\<job>\base.stl`、`cutter.stl`、`plate.stl`（底模同心套在边框内腔、同一文件）；`out\<job>\` 内 `report.json`、`preview.png`、`MANIFEST.md`、`lines.svg`/`art_potrace.svg`（`--svg`）、`frame_check.png`。单套不自动出 `model.html`，需要时另跑 `src\viewer\make_viewer.py` 写到 `out\<job>\model.html`。经 `collect`/`run_batch` 落到订单目录后统一改名 `<item>_base.stl` 等。
 - `plate.stl` 与分开件同时生成，不是替代；`--no-cutter` 时没有合盘。
 
+## 印章线：圆底件（同一图案改圆形）
+
+```text
+.venv\Scripts\python.exe src\stamp_pipeline.py --input "原图.png" --out out\<job> ^
+  --size 90 --relief 2.5 --frame-mode ignore --round-rim 8
+```
+
+- `--frame-mode ignore`：丢掉扇贝/异形外框，成品 = **φ--size 的圆**；框体不进图案，圆边不留多余筋。
+- `--round-rim MM`：图案**外接圆**到圆边的等距留白（不是方框留边）。默认取 `--margin`（1.2），圆底件必须显式给值：**8 = 徽章观感**、6 偏满、10 大留白。留白是等距的：按外接圆缩放，对角方向也吃不掉白边。
+- `report.json` 记 `round_rim_mm` 与 `art_diameter_mm`；`frame.reason` 写 `frame_mode_ignore`（与源稿真的没外框的 `no_frame` 区分，后者仍要停）。
+- 圆版**不出 17 瓣花瓣稿**（花瓣稿是从扇贝框推的，附上去客户会拿错）：单套跳过 `petal_crop.py`，批量加 `--no-petals`。
+- 批量同一个图案出圆版：`run_batch.py --plan ... --frame-mode ignore --round-rim 8 --no-petals`，验收会实测浮雕最高点外接圆、核对留白与设定差 ≤0.35mm。
+- 尺寸链不变：内腔 = `--size`，底模仍按 `cutter_clearance` 内缩（90 的圆 → 底模 φ88.4）。
+
 ## 印章线：花瓣稿 PNG（每套必出）
 
 ```text
@@ -64,7 +78,8 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 
 - 前置：`workspace.py plan ... --json-out work\_inbox\<批次>\plan.json`，确认 item／款式名／镜像／尺寸／浮雕后再跑；`--apply` 负责建目录+复制原图（不申请 apply 则假定目录已建好）。
 - 默认就是本批口径：`--workers 8`、`--petal-workers 4`、`--scale 3`、`--vectorize potrace`、`--petals 17`、`--frame-regularize force`、SVG 开、剖面每档尺寸抽检 1 件、出 zip。
-- 常用开关：`--no-svg`、`--no-preview`（省预览渲染）、`--keep-scaled`（保留 `.v1_scaled.png`，默认删）、`--skip-profile`、`--profile-all`（逐件实测剖面）、`--no-zip`、`--zip-name`、`--scale 4`、`--petals N`、`--frame-regularize auto|off`、`--workers/--petal-workers`。
+- 常用开关：`--no-svg`、`--no-preview`（省预览渲染）、`--keep-scaled`（保留 `.v1_scaled.png`，默认删）、`--skip-profile`、`--profile-all`（逐件实测剖面）、`--no-zip`、`--zip-name`、`--scale 4`、`--petals N`、`--frame-regularize auto|off`、`--workers/--petal-workers`、`--frame-mode ignore`、`--round-rim MM`、`--margin MM`、`--no-petals`。
+- 批次根 = 订单号目录（单款式就是 `订单\<日期>\<订单号>\`；多款式取其父级），`_交付\`、zip、`INDEX.md`、`timing.*` 都落在这里，同一天第二单不会互相覆盖。
 - 产物：`<item>\打印模型\<item>_{base,cutter,plate}.stl`；`<item>\_记录\`（`report.json`、`<item>_preview.png`、`<item>_frame_check.png`、`<item>_cutter_profile_check.*`、`MANIFEST.md`、`pipeline.log`、`lines.svg`、`art_potrace.svg`、`scad/`）；`<item>\原始图\`（原图 + 6 张花瓣 PNG + petal_crop_report.json）；批次根 `INDEX.md`、`preview_all.png`、`timing.json`、`timing.md`、`_交付\`（平铺硬链接）、`<订单号>_STL.zip`。
 - 收件是**移动+改名**（`workspace.py collect --prefix-models --move-models`），`print\jobs\<job>`、`out\<job>` 不留双份；STL 只存订单目录一份。记录图（preview/frame_check/cutter_profile_check）随后统一加 `<item>_` 前缀。
 - 失败即停：建模失败返回 2（打印日志路径）、花瓣失败 3、验收 FAIL 4（INDEX 逐件写原因）。
