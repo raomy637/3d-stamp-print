@@ -275,6 +275,8 @@ def audit_item(item: dict, base: Path, petals: int = 17) -> dict:
     check(clearance is not None and clearance >= 10, f"art_clearance_px 不足 {clearance}")
 
     prof_p = base / "_记录" / "cutter_profile_check.json"
+    if not prof_p.is_file():
+        prof_p = base / "_记录" / f"{name}_cutter_profile_check.json"
     thick, inner, outer, step = [], None, None, None
     if prof_p.is_file():
         pj = json.loads(prof_p.read_text(encoding="utf-8"))
@@ -317,7 +319,9 @@ RECORD_IMAGES = ("preview.png", "frame_check.png",
 def prefix_records(items: list[dict], base_root: Path) -> dict:
     n = 0
     for it in items:
-        rec = base_root / it["item"] / "_记录"
+        # 单款式订单没有款式层，记录就在 target_base 下；多款式也在 target_base 下
+        item_dir = Path(it["target_base"])
+        rec = item_dir / "_记录"
         if not rec.is_dir():
             continue
         for name in RECORD_IMAGES:
@@ -330,11 +334,11 @@ def prefix_records(items: list[dict], base_root: Path) -> dict:
             src.rename(dst)
             n += 1
         # manifest 是在改名之前收集的，改名后按实际文件刷新一次
-        man = base_root / it["item"] / "manifest.json"
+        man = item_dir / "manifest.json"
         if man.is_file():
             data = json.loads(man.read_text(encoding="utf-8"))
             records = [
-                f.relative_to(base_root / it["item"]).as_posix()
+                f.relative_to(item_dir).as_posix()
                 for f in sorted(rec.rglob("*"))
                 if f.is_file() and not f.name.startswith(".")
                 and not any(part in {"print", "__pycache__"} for part in f.relative_to(rec).parts)
@@ -354,8 +358,9 @@ def build_delivery(items: list[dict], base_root: Path, args, clock: Clock) -> di
     out.mkdir(exist_ok=True)
     files, linked = [], 0
     for item in items:
+        item_dir = Path(item["target_base"])
         for kind in MODEL_KINDS:
-            src = base_root / item["item"] / "打印模型" / f"{item['item']}_{kind}.stl"
+            src = item_dir / "打印模型" / f"{item['item']}_{kind}.stl"
             if not src.is_file():
                 continue
             dst = out / src.name
@@ -368,7 +373,10 @@ def build_delivery(items: list[dict], base_root: Path, args, clock: Clock) -> di
                 shutil.copy2(src, dst)
             files.append(dst)
     if not args.no_zip and files:
-        zpath = base_root / f"{args.zip_name or base_root.name}_STL.zip"
+        # 单款式订单：批次根就是日期目录，zip 用订单号；多款式沿用目录名（= 订单号）
+        orders = {str(it.get("order")) for it in items if it.get("order")}
+        zip_base = args.zip_name or (orders.pop() if len(orders) == 1 else base_root.name)
+        zpath = base_root / f"{zip_base}_STL.zip"
         with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
             for f in files:
                 zf.write(f, f.name)
@@ -423,9 +431,10 @@ def build_index(items: list[dict], rows: list[dict], base_root: Path, plan: dict
     sheet = Image.new("RGB", (cols * cell, n * (cell // 3 + 26)), "#111111")
     dr = ImageDraw.Draw(sheet)
     for i, it in enumerate(items):
-        p = base_root / it["item"] / "_记录" / f"{it['item']}_preview.png"
+        rec_dir = Path(it["target_base"]) / "_记录"
+        p = rec_dir / f"{it['item']}_preview.png"
         if not p.is_file():
-            p = base_root / it["item"] / "_记录" / "preview.png"
+            p = rec_dir / "preview.png"
         if not p.is_file():
             continue
         im = Image.open(p).convert("RGB")
