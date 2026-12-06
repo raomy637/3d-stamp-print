@@ -683,6 +683,21 @@ def geom_bounds(geom):
     return b, b[2] - b[0], b[3] - b[1]
 
 
+def max_radius(geom, cx, cy):
+    """几何到 (cx,cy) 的最远距离（px）——圆底件按这个外接半径定缩放，留白才是等距的。"""
+    best = 0.0
+    polys = geom.geoms if hasattr(geom, "geoms") else [geom]
+    for p in polys:
+        if p.is_empty:
+            continue
+        c = np.asarray(p.exterior.coords, dtype=float)
+        if len(c) == 0:
+            continue
+        d = float(np.hypot(c[:, 0] - cx, c[:, 1] - cy).max())
+        best = max(best, d)
+    return best
+
+
 # --------------------------------------------------------------------------- #
 # 6. 建 3D
 # --------------------------------------------------------------------------- #
@@ -1227,6 +1242,9 @@ def main(argv=None):
                     help="实验项，默认 0=关闭。按骨架把宽笔画收细到该值；"
                          "转角多的字母（A/M 等）可能形变，量产件不要用")
     ap.add_argument("--margin", type=float, default=1.2, help="底面轮廓相对图案外扩的边距 mm")
+    ap.add_argument("--round-rim", type=float, default=None, metavar="MM",
+                    help="圆底件（--frame-mode ignore/keep）图案外接圆到圆边的等距留白，默认取 --margin；"
+                         "8=徽章观感，6=偏满，10=大留白")
     ap.add_argument("--close-gap", type=float, default=0.0,
                     help="窄缝闭合 mm：把轮廓上窄于 2×该值的凹口/窄缝填实（默认 0=不处理）")
     ap.add_argument("--hole", action="append", default=[], metavar="COL,ROW,D",
@@ -1439,8 +1457,19 @@ def main(argv=None):
     if clr > 0:
         log(f"  [i] 分体模式：成品 {args.size}mm = 边框内腔，底模按 {clr}mm/边 内缩")
     target = args.size - 2 * args.margin      # 底面再外扩 margin 就是内腔
-    s = max(target, 1.0) / max(ref_w, ref_h)
-    log(f"  [i] 参考轮廓 {ref_w:.1f}x{ref_h:.1f}px -> 比例 {s:.5f} mm/px")
+    round_rim_used = None
+    if has_silhouette:
+        s = max(target, 1.0) / max(ref_w, ref_h)
+        log(f"  [i] 参考轮廓 {ref_w:.1f}x{ref_h:.1f}px -> 比例 {s:.5f} mm/px")
+    else:
+        # 圆底：按「图案外接圆」缩放，四周留白等距（--round-rim）。按方框缩放只保证上下不超，
+        # 对角方向会顶到圆边，实物上就是"文案贴着切边"。
+        round_rim_used = args.round_rim if args.round_rim is not None else args.margin
+        pb = pat.bounds
+        r_px = max_radius(pat, (pb[0] + pb[2]) / 2.0, (pb[1] + pb[3]) / 2.0)
+        s = max(args.size / 2.0 - round_rim_used, 1.0) / max(r_px, 1e-6)
+        log(f"  [i] 圆底：图案外接半径 {r_px:.1f}px -> 比例 {s:.5f} mm/px，"
+            f"图案外径 {2 * (args.size / 2.0 - round_rim_used):.2f}mm，圆边留白 {round_rim_used:g}mm")
 
     fx = -s if not args.no_mirror else s
     if fx < 0:
@@ -1469,9 +1498,8 @@ def main(argv=None):
     if has_silhouette:
         cavity_mm = base_ref_mm.buffer(args.margin, join_style="round")
     else:
-        _, w, h = geom_bounds(base_ref_mm)
-        r = max(w, h) / 2 + args.margin
-        cavity_mm = shapely.Point(0, 0).buffer(r, resolution=96)
+        # 圆底：成品就是 φ--size 的圆；留白由缩放阶段（--round-rim）保证，不再拿图案方框反推半径
+        cavity_mm = shapely.Point(0, 0).buffer(args.size / 2.0, resolution=96)
 
     # 「实心」：把轮廓上窄于 2×close_gap 的凹口/窄缝填掉（形态学闭合）。
     # 两腿之间那种 1~2mm 的缝，切割时会把泥挤进去形成飞边，闭合后切口才是整块料。
@@ -1820,6 +1848,9 @@ def main(argv=None):
         "size_mm": args.size,
         "size_semantics": "成品尺寸（分体模式下 = 边框内腔；底模再内缩 cutter_clearance）",
         "stamp_size_mm": [round(float(bb[1][i] - bb[0][i]), 2) for i in range(2)],
+        "round_rim_mm": round(round_rim_used, 3) if round_rim_used is not None else None,
+        "art_diameter_mm": (round(args.size - 2 * round_rim_used, 3)
+                            if round_rim_used is not None else None),
         "base_thickness": B,
         "relief": D,
         "relief_mode": args.relief_mode,

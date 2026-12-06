@@ -118,6 +118,8 @@ def pipeline_argv(item: dict, base: Path, args) -> list[str]:
         argv += ["--frame-mode", args.frame_mode]      # ignore=丢花瓣框出圆底
     if args.margin is not None:
         argv += ["--margin", f"{args.margin:g}"]        # 圆底件给图案留白
+    if args.round_rim is not None:
+        argv += ["--round-rim", f"{args.round_rim:g}"]  # 圆底件等距留白
     if args.svg:
         argv.append("--svg")
     if args.no_preview:
@@ -263,23 +265,44 @@ def audit_item(item: dict, base: Path, petals: int = 17) -> dict:
     check(rep.get("mirrored") is True, "report mirrored 非 True")
 
     png_ok, alphas = True, []
-    for suf in PETAL_PNG:
-        p = base / "原始图" / f"{name}{suf}"
-        if not p.is_file():
-            png_ok = False
-            continue
-        im = Image.open(p)
-        if suf in PETAL_SQUARE and im.size != (2000, 2000):
-            png_ok = False
-        if suf in ("_petals_line.png", "_petals_noline.png"):
-            alphas.append(float((np.asarray(im.convert("RGBA"))[:, :, 3] == 0).mean()))
-    check(png_ok, "花瓣 PNG 缺件或尺寸不符")
-    check(all(0.20 <= a <= 0.30 for a in alphas), f"透明占比异常 {alphas}")
+    if petals:
+        for suf in PETAL_PNG:
+            p = base / "原始图" / f"{name}{suf}"
+            if not p.is_file():
+                png_ok = False
+                continue
+            im = Image.open(p)
+            if suf in PETAL_SQUARE and im.size != (2000, 2000):
+                png_ok = False
+            if suf in ("_petals_line.png", "_petals_noline.png"):
+                alphas.append(float((np.asarray(im.convert("RGBA"))[:, :, 3] == 0).mean()))
+        check(png_ok, "花瓣 PNG 缺件或尺寸不符")
+        check(all(0.20 <= a <= 0.30 for a in alphas), f"透明占比异常 {alphas}")
 
-    petal_rep = json.loads((base / "原始图" / "petal_crop_report.json").read_text(encoding="utf-8"))
-    entry = petal_rep[0] if isinstance(petal_rep, list) else petal_rep
-    clearance = entry.get("art_clearance_px")
-    check(clearance is not None and clearance >= 10, f"art_clearance_px 不足 {clearance}")
+        petal_rep = json.loads((base / "原始图" / "petal_crop_report.json").read_text(encoding="utf-8"))
+        entry = petal_rep[0] if isinstance(petal_rep, list) else petal_rep
+        clearance = entry.get("art_clearance_px")
+        check(clearance is not None and clearance >= 10, f"art_clearance_px 不足 {clearance}")
+    else:
+        # 圆版不出花瓣稿：目录里不该混进 petals 图，否则客户拿错
+        stray = list((base / "原始图").glob("*_petals_*.png"))
+        check(not stray, f"圆版不该有花瓣稿，却存在 {len(stray)} 张")
+
+    # 圆底件：实测浮雕最大半径，核对"图案外接圆 -> 圆边"的留白是否真按要求
+    if rep.get("round_rim_mm"):
+        rim = float(rep["round_rim_mm"])
+        if "base" in meshes:
+            v = meshes["base"].vertices
+            zz = v[:, 2]
+            top = v[zz > zz.max() - 0.4]         # 浮雕顶面顶点
+            r_art = float(np.hypot(top[:, 0], top[:, 1]).max()) if len(top) else 0.0
+            gap = size / 2.0 - r_art
+            check(abs(gap - rim) < 0.35, f"圆底留白实测 {gap:.2f}mm 与设定 {rim:g}mm 不符")
+            round_gap = round(gap, 2)
+        else:
+            round_gap = None
+    else:
+        round_gap = None
 
     prof_p = base / "_记录" / "cutter_profile_check.json"
     if not prof_p.is_file():
@@ -313,7 +336,7 @@ def audit_item(item: dict, base: Path, petals: int = 17) -> dict:
             "cutter_vol": meshes["cutter"].volume / 1000.0 if "cutter" in meshes else 0,
             "plate_tri": len(meshes["plate"].faces) if "plate" in meshes else 0,
             "stroke": rep.get("stroke_stats_mm", {}), "bbox": bbox,
-            "inner": inner, "thick": thick}
+            "inner": inner, "thick": thick, "round_gap": round_gap}
 
 
 # --------------------------------------------------------------------------- #
@@ -399,19 +422,21 @@ def build_index(items: list[dict], rows: list[dict], base_root: Path, plan: dict
          f"- 生成时间：{now()}　并发：建模 {clock.workers_pipe} 路 / 花瓣 {clock.workers_petal} 路",
          f"- 命名：`<item>_base.stl` / `_cutter.stl` / `_plate.stl`（平铺件在 `_交付\\`）", "",
          "## 逐件清单", "",
-         "| 款式 | 成品 mm | 底模外形 mm | 面数 | 底模体积 | 边框体积 | 合盘面数 | 线宽 min/中位/max | 剖面 |",
-         "|---|---|---|---|---|---|---|---|---|"]
+         "| 款式 | 成品 mm | 底模外形 mm | 面数 | 底模体积 | 边框体积 | 合盘面数 | 线宽 min/中位/max | 剖面 | 圆边留白 mm |",
+         "|---|---|---|---|---|---|---|---|---|---|"]
     by = {a["item"]: a for a in audit}
     for it in items:
         a = by.get(it["item"], {})
         b = a.get("bbox") or [0, 0, 0]
         s = a.get("stroke") or {}
+        gap = a.get("round_gap")
         L.append("| `{n}` | {sz:g} | {bx:.1f}×{by:.1f}×{bz:.1f} | {tri} | {vol:.2f} | {cv:.2f} | {pt} | "
-                 "{s0:.2f}/{s1:.2f}/{s2:.2f} | {pm} |".format(
+                 "{s0:.2f}/{s1:.2f}/{s2:.2f} | {pm} | {gap} |".format(
                      n=it["item"], sz=it["size_mm"], bx=b[0], by=b[1], bz=b[2], tri=a.get("tri", 0),
                      vol=a.get("vol", 0), cv=a.get("cutter_vol", 0), pt=a.get("plate_tri", 0),
                      s0=s.get("min", 0), s1=s.get("median", 0), s2=s.get("max", 0),
-                     pm=a.get("profile", "—")))
+                     pm=a.get("profile", "—"),
+                     gap=(f"{gap:.2f}" if gap is not None else "—")))
 
     L += ["", "## 分步耗时", "", "| 步骤 | 耗时 |", "|---|---|"]
     for s in clock.steps:
@@ -422,10 +447,20 @@ def build_index(items: list[dict], rows: list[dict], base_root: Path, plan: dict
     L += [f"| **合计** | **{human(clock.total)}** |", ""]
 
     L += ["## 核验结果", ""]
+    round_gaps = [(it["item"], by.get(it["item"], {}).get("round_gap")) for it in items]
+    round_gaps = [(n, g) for n, g in round_gaps if g is not None]
     if fails:
         L += ["- ❌ 未通过："] + [f"  - {m}" for m in fails]
     else:
-        L.append(f"- {len(items)}/{len(items)} 全部通过：水密、合盘两壳、potrace、17 等径瓣、镜像、花瓣 PNG 六件、图案余量；剖面按「每档尺寸抽检 1 件实测 + 其余件验报值」判定。")
+        parts = "水密、合盘两壳、potrace、镜像、图案余量"
+        if any(by.get(it["item"], {}).get("round_gap") is not None for it in items):
+            parts += "、圆底留白（实测）"
+        else:
+            parts += "、17 等径瓣、花瓣 PNG 六件"
+        L.append(f"- {len(items)}/{len(items)} 全部通过：{parts}；剖面按「每档尺寸抽检 1 件实测 + 其余件验报值」判定。")
+        if round_gaps:
+            L.append("- 圆底留白实测：" + "、".join(
+                f"`{n}` {g:.2f}mm" for n, g in round_gaps) + "（浮雕最高点外接圆到 φ 圆边）")
     L += ["", "## 切片口径（0.4 喷嘴）", "",
           "- 100% 填充 + 8 墙 + 顶壳 ≥6 + 熨烫关 + Arachne；边框件翼缘贴床、刃口朝上，翻过来切。",
           "- `plate.stl` 导入保持底模套在边框内腔的原位，别拖动重排。", "",
@@ -468,6 +503,10 @@ def main() -> int:
                     help="silhouette=花瓣/异形框转底面（默认）；ignore=丢框出圆底")
     ap.add_argument("--margin", type=float, default=None,
                     help="底面轮廓相对图案的外扩 mm（透传 --margin；圆底件用来给图案留白）")
+    ap.add_argument("--round-rim", type=float, default=None, metavar="MM",
+                    help="圆底件图案外接圆到圆边的等距留白 mm（透传 --round-rim；建议 8）")
+    ap.add_argument("--no-petals", action="store_true",
+                    help="不出 17 瓣花瓣稿（圆版等非花瓣件用），验收同步跳过花瓣项")
     ap.add_argument("--svg", dest="svg", action="store_true", default=True, help="落 lines.svg/art_potrace.svg（默认开）")
     ap.add_argument("--no-svg", dest="svg", action="store_false")
     ap.add_argument("--no-preview", action="store_true")
@@ -498,12 +537,14 @@ def main() -> int:
             return 1
 
     bases = {it["item"]: Path(it["target_base"]) for it in items}
-    print(f"[1/5] 建模 {len(items)} 套（{args.workers} 并发）+ 花瓣（{args.petal_workers} 并发）…")
+    print(f"[1/5] 建模 {len(items)} 套（{args.workers} 并发）+ 花瓣"
+          f"{'（跳过）' if args.no_petals else f'（{args.petal_workers} 并发）'}…")
     t = time.perf_counter()
     res, pres = {}, {}
     # 花瓣只依赖原始图，不依赖建模结果，两段并行跑
     with ThreadPoolExecutor(args.petal_workers) as gex, ThreadPoolExecutor(args.workers) as pex:
-        gfuts = {gex.submit(run_petals, it, bases[it["item"]], args): it["item"] for it in items}
+        gfuts = ({} if args.no_petals else
+                 {gex.submit(run_petals, it, bases[it["item"]], args): it["item"] for it in items})
         pfuts = {pex.submit(run_pipeline, it, bases[it["item"]], args): it["item"] for it in items}
         for f in as_completed(pfuts):
             r = f.result()
@@ -555,7 +596,7 @@ def main() -> int:
 
     print("[4/5] 验收（阈值判定）…")
     t = time.perf_counter()
-    audit = [audit_item(it, bases[it["item"]], args.petals) for it in items]
+    audit = [audit_item(it, bases[it["item"]], 0 if args.no_petals else args.petals) for it in items]
     clock.mark("验收", time.perf_counter() - t)
     fails = [f for a in audit for f in a["fails"]]
 
