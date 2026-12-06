@@ -114,6 +114,10 @@ def pipeline_argv(item: dict, base: Path, args) -> list[str]:
         argv += ["--vectorize", "contour", "--scale", f"{args.scale:g}"]
     if item.get("mirror") is False:
         argv.append("--no-mirror")
+    if args.frame_mode != "silhouette":
+        argv += ["--frame-mode", args.frame_mode]      # ignore=丢花瓣框出圆底
+    if args.margin is not None:
+        argv += ["--margin", f"{args.margin:g}"]        # 圆底件给图案留白
     if args.svg:
         argv.append("--svg")
     if args.no_preview:
@@ -251,7 +255,10 @@ def audit_item(item: dict, base: Path, petals: int = 17) -> dict:
 
     check(rep.get("vectorize", {}).get("engine") == "potrace", "矢量化引擎不是 potrace")
     fr = rep.get("frame", {})
-    check(fr.get("applied") and fr.get("petals_used") == petals, f"花瓣规整不是 {petals} 瓣")
+    # 圆底件（--frame-mode ignore/keep）本来就不该有花瓣规整，report 会写 reason=frame_mode*
+    ROUND_REASONS = {"frame_mode", "frame_mode_ignore"}
+    fr_ok = (fr.get("applied") and fr.get("petals_used") == petals) or fr.get("reason") in ROUND_REASONS
+    check(fr_ok, f"花瓣规整不是 {petals} 瓣")
     check(fr.get("reason") != "no_frame", "frame.reason == no_frame")
     check(rep.get("mirrored") is True, "report mirrored 非 True")
 
@@ -457,6 +464,10 @@ def main() -> int:
     ap.add_argument("--vectorize", choices=["potrace", "contour"], default="potrace")
     ap.add_argument("--petals", type=int, default=17)
     ap.add_argument("--frame-regularize", choices=["off", "auto", "force"], default="force")
+    ap.add_argument("--frame-mode", choices=["silhouette", "keep", "ignore"], default="silhouette",
+                    help="silhouette=花瓣/异形框转底面（默认）；ignore=丢框出圆底")
+    ap.add_argument("--margin", type=float, default=None,
+                    help="底面轮廓相对图案的外扩 mm（透传 --margin；圆底件用来给图案留白）")
     ap.add_argument("--svg", dest="svg", action="store_true", default=True, help="落 lines.svg/art_potrace.svg（默认开）")
     ap.add_argument("--no-svg", dest="svg", action="store_false")
     ap.add_argument("--no-preview", action="store_true")
@@ -470,7 +481,11 @@ def main() -> int:
     plan_path = Path(args.plan).resolve()
     plan = json.loads(plan_path.read_text(encoding="utf-8"))
     items = plan["items"]
-    base_root = Path(items[0]["target_base"]).parent
+    # 批次根：多款式落在款式目录的父级（= 订单号目录）；单款式就是订单号目录本身。
+    # 不能用 parent-of-target_base 一刀切——单款式那样会掉到日期目录，同一天第二单会互相覆盖。
+    bases_all = {str(Path(it["target_base"]).parent) for it in items}
+    base_root = (Path(next(iter(bases_all))) if len(items) > 1 and len(bases_all) == 1
+                 else Path(items[0]["target_base"]))
     clock = Clock()
     clock.workers_pipe, clock.workers_petal = args.workers, args.petal_workers
 
