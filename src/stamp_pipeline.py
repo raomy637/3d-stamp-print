@@ -1421,7 +1421,8 @@ def main(argv=None):
                     log(f"  [i] 花瓣规整：{frame_info['petals_used']} 瓣等距，"
                         f"面积变化 {frame_info['area_change_pct']:+.1f}%")
     elif base_mask is None:
-        frame_info["reason"] = "no_frame"
+        # frame_mode=ignore 是主动丢框出圆底，不是"源稿没有外框"，report 要能区分
+        frame_info["reason"] = "frame_mode_ignore" if args.frame_mode == "ignore" else "no_frame"
     elif args.frame_regularize != "off":
         frame_info["reason"] = "frame_mode"
     if pat.is_empty:
