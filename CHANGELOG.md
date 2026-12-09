@@ -2,6 +2,51 @@
 
 > 只记「改了什么 + 为什么」。现状看 `README.md`，历史细节留在这里，避免 README 膨胀。
 
+## v12.1 · 2026-12-09 · 定位圈定稿：底模顶面凸一圈墙 + 中间实心浅坑（默认不打穿）
+
+- 需求：客户拿出自己的绿色打印实物件，指出「我不是要空心的」——要的是顶面**凸一圈墙 + 中间实心浅坑**（粘土压进去有定位台阶），并按实物确认「墙高 1.0mm」。口径升格为一句话规则：以后说「要定位圈」都是这个样式。
+- 引擎（新增 SSOT）：`src/locator_ring.py` —— `annulus_mesh`（96 边形环体，四张面手拼、水密 euler=0）、`place_ring`（φ内径圆上沿距成品轮廓 clear_top，默认 3.0；`top-center` 或 `X,Y`；贴边按 1.0→0.6 收窄，连 0.6 都不行抛错）、`apply_locator_ring`（嵌 0.5mm 并环；`through=True` 才差出通孔）、`ring_expected_volume`（闭式体积增量）。
+- 流水线：`stamp_pipeline.py` 加 `--locator-ring/--locator-wall/--locator-h/--locator-clear-top/--locator-at/--locator-through`，环长在平坦顶面（凸模 `base_thickness+relief`、凹模 `base_thickness`），`report.json` 落 `locator_ring`，出件后闭式对账。
+- 异形剪影：`tmp\wing_mold.py` 提升为 `tools\wing_mold.py`（不再被 `tmp/` 的 ignore 吞掉），私有 ring 逻辑改为调用 `locator_ring`，参数与流水线同名；`ROOT` 改 `__file__` 推导，换机不再硬编码盘符。90/95 两套复跑数值与已交付版一致（底模 12.72/14.23cm³、合盘 20.22/22.14、总高 6.5，水密、euler=2、单一实体）。
+- 与 `--pocket` 的区别：`--pocket` 是沉台（凹），压出的粘土凸一圈，方向相反——2026-12 首版就是把它当定位圈用错的。
+- 测试：新增 `tests/test_locator_ring.py`（环体水密/euler=0/闭式体积、定位 3.0、默认盲坑 euler=2 且体积吻合、通孔版 euler=0 扣孔、贴边收窄、流水线接线到成品总高与 report）。
+- 文档：`SKILL.md` 新增「定位圈」硬规则节 + 三条路线补 `wing_mold.py` 一行 + 核验红线 + 资源索引；新增 `references/locator-ring.md`；`references/pipeline-commands.md` 加定位圈命令节；同时把 SKILL.md 里与 references 重复的段落压缩（字符 11996，回到 12000 硬上限以内）。
+- 首件：`work\打样\翅膀切模` 的 WING_90/95（φ5→φ7、墙 1×1、坑深 1.0、φ5 顶距边 3.0、环外沿距边 ≈2.0）。
+- 未验证：未实物打印、未压泥，脱模与粘土定位手感未验证。
+
+## v12.0 · 2026-12-08 · 新增文字印章路线：英文名多行排版（换行 + 行距可调）
+
+- 需求：以后有英文名文字印章需求，要「更智能、能换行」，行数不限，行距默认 2.5mm 但支持开工前改。字体固定用项目内置默认字体（家里自用，不换）。
+- 引擎：从 3D 打印电脑 `D:\HA1\PJ1` 迁入 stampgen 到 `text-stamp\`（HEAD `eded91e`，与本地 bundle 一致）。新增 `wrap_lines` / `layout_lines` / `fit_block`：有空格先按词切、单单词按字符切、取最宽行最窄；`|` 为强制分行记号。行距定义为**相邻两行墨迹净空**（不是基线距），`step = gap + hi(下行) - lo(上行)`。
+- 模板：`stamp_template.scad` 的印面改为按 `lines` / `line_y` / `line_letter_x` 循环；单行仍走老口径（`text_offset_y` + `letter_x`），老成品尺寸一位不变。
+- 参数：`line_gap_mm`（2.5，下限 2.0）、`max_lines`（0 = 不限）、`wrap`（默认开）；CLI 加 `--line-gap/--max-lines/--wrap/--no-wrap`，GUI 加「行距 mm」「最多几行」与自动换行开关，结果表加「行数」列。
+- 落盘：名字里的 `|` 换成 `-`（Windows 非法字符），`MARY|JANE` 与 `MARY-JANE` 判重；字数上限改为按最长行算，否则 `CHRISTOPHER JAMES`（17 字）会被误拦。
+- 流水线：新增 `tools/text_stamp_batch.py`，名字清单 → `work\订单\<日期>\<单号>\<名字>\{打印模型,_记录}` + `INDEX.md` / `timing.json` / `preview_all.png` / `<单号>_STL.zip` / `_交付\`。必须用 `text-stamp\.venv`（缺 fontTools 会报错）。
+- 坑：OpenSCAD 2021.01 读不了带中文的 import 路径（订单目录有「订单/打印模型」），预览渲染要先复制到纯 ASCII 临时目录，否则出白图。
+- 测试：新增 `tests/test_multiline.py` 24 项（单行不变、手动分行、自动换行不缩字、行距只改底座宽、2/3/4 行、底座公式、落盘命名、逐行字数上限），全套快速单测 142 项 PASS。
+- 文档：`SKILL.md` 加第三条路线与口径隔离，新增 `references/text-stamp.md`；治理记录在 `.qoder\skills\3d-mold-maker\_evolution\`。
+- 首件：`work\订单\20261208\61`，AMANDA（1 行 41.97×6.60）、MARY|JANE（2 行 29.81×14.70）、JOHN|PAUL|SMITH（3 行 31.41×23.60）、CHRISTOPHER JAMES（2 行 59.98×15.00，字距压到 0.89），4/4 水密。
+
+## v11.36 · 2026-12-07 · 印章默认浮雕改 6mm、底座高 10mm（按 `--size-ref` 分口径）
+
+- 需求：客户定「以后这种印章，图案/线条凸起 6mm，底座高 10mm」，切模件口径不动。
+- 实现：`--relief` / `--base-thickness` 默认值改为 `None`，解析后按口径补：`--size-ref art` → 6.0 / 10.0，`--size-ref part` → 2.5 / 3.0。显式传值永远优先，`run_batch.py` 本身显式传 2.5 / 3（订单批量零影响）。
+- 记录：`report.json` 的 `relief` / `base_thickness` 落实际生效值（默认也会写进去，不再依赖参数默认）。
+- 测试：`tests/test_size_ref.py` 增 `defaults` 用例（只给 art+fit，断言浮雕 6、底座 10、总高 16），PASS；`test_round_rim`、`test_cutter_profile` 7/7、`test_item_naming` 回归 PASS。
+- 首件：`15mm_HEARTS_r6h10`，图案 15.00×9.31、底座 21.00×15.31×10、浮雕 6（总高 16），水密、镜像。
+- 提醒：浮雕 6mm × 线宽 0.71mm ≈ 8.4:1 的细高筋，0.4 喷嘴很难站稳；量产建议 0.2 喷嘴 + 0.08–0.1 层高，或先 `--min-stroke 0.9` 把线加宽到 ≈0.9mm（只加粗不收细）。
+- 文档：`SKILL.md` 印章口径节、`references/pipeline-commands.md` 只出印章节同步默认值。
+
+## v11.35 · 2026-12-07 · 印章尺寸改为「图案口径」：`--size-ref art` + 底座 = 图案 + 2×edge
+
+- 现象：15mm 心形小印章，客户报的 15mm 指**图案**，流水线把 `--size` 当底座外轮廓，出件图案只有 11.4mm、底座 15mm；圆角方底座只能靠在源图上伪造一圈外框实现，3mm 边距还写死在临时脚本里。
+- 新口径：`--size-ref art` 时 `--size` = 图案最大外框，底座 = 图案 + 2×`--base-edge`（默认 3mm）；`--base-shape fit|square|round|silhouette`（默认 fit），`--corner-r` 默认 3。
+- 实现：`stamp_pipeline.py` 新增四个参数 + `rounded_rect()` 底座构造；art 口径直接丢弃源稿外框、按参数生成底座（不再需要伪造外框图）；`--size-ref part`（默认）一点没动，切模与订单口径零回归。
+- 记录：`report.json` 新增 `size_ref / art_size_mm / base_size_mm / base_edge_mm / base_shape`；`MANIFEST.md` 头行改为「图案 W×H · 底座 W×H」。
+- 测试：新增 `tests/test_size_ref.py`（fit/square/round 三形状尺寸断言 + part 口径回归）PASS；`test_cutter_profile` 7/7、`test_item_naming`、`test_round_rim`、`test_vectorize_potrace`、`test_raster_to_svg` 全 PASS（`test_monoline_normalize` 的 cap 实验项仍 FAIL，属既有问题，与本次无关）。
+- 首件：`15mm_HEARTS`，图案 15.00×9.31、底座 21.00×15.31（fit,R3），底座高 10/15 两版（总高 12.5/17.5），水密、镜像、线宽 0.71mm。
+- 文档：`SKILL.md` 新增「印章件尺寸口径」节 + 硬门槛第 6 条 + 核验红线；`references/pipeline-commands.md` 新增「只出印章」命令节。
+
 ## v11.34 · 2026-12-04 · 花瓣稿支持 RGBA 源稿：透明底不再被当成墨线
 
 - 现象：订单 61 的 `9cm_THE_ELIX`（RGBA 源稿，25.8% 全透明、透明区 RGB=黑）花瓣稿翻车——整张画布不透明白底、四角出现黑块，验收报「透明占比异常 0.0041」，自动检出的瓣数只有 4（正解 17）。

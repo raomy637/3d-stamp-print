@@ -44,6 +44,21 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 - 输出：`print\jobs\<job>\base.stl`、`cutter.stl`、`plate.stl`（底模同心套在边框内腔、同一文件）；`out\<job>\` 内 `report.json`、`preview.png`、`MANIFEST.md`、`lines.svg`/`art_potrace.svg`（`--svg`）、`frame_check.png`。单套不自动出 `model.html`，需要时另跑 `src\viewer\make_viewer.py` 写到 `out\<job>\model.html`。经 `collect`/`run_batch` 落到订单目录后统一改名 `<item>_base.stl` 等。
 - `plate.stl` 与分开件同时生成，不是替代；`--no-cutter` 时没有合盘。
 
+## 印章线：只出印章（`--no-cutter`）· 尺寸按图案
+
+```text
+.venv\Scripts\python.exe src\stamp_pipeline.py --input "原图.png" --out out\<job> ^
+  --size 15 --size-ref art --base-shape fit --base-edge 3 --corner-r 3 ^
+  --relief-mode raise --no-cutter --vectorize potrace
+```
+
+- `--size-ref art`（2026-12-07 新增）：`--size` = **图案最大外框**，不是底座；底座 = 图案 + 2×`--base-edge`（默认 3mm）。
+- 印章默认：**浮雕 6mm、底座 10mm**（不传 `--relief` / `--base-thickness` 时按 art 口径自动取；切模件仍 2.5 / 3）。
+- `--base-shape`：`fit`（默认）= 图案外框 + 2×edge 的圆角矩形；`square` = 边长 `--size` + 2×edge；`round` = 图案外接圆 + edge；`silhouette` = 沿剪影外扩 edge。`--corner-r` 默认 3（自动不超过短边一半）。
+- 源稿**不用**再伪造外框：art 口径会丢弃源稿外框（只当废线），底座直接由参数生成。
+- 交付同时报两个尺寸：`report.json` 的 `art_size_mm`（图案）与 `base_size_mm`（底座）；件名带图案尺寸（`15mm_HEARTS`）。
+- 老口径 `--size-ref part`（默认）不变：`--size` = 成品 / 边框内腔，订单批量仍走这条。
+
 ## 印章线：圆底件（同一图案改圆形）
 
 ```text
@@ -57,6 +72,18 @@ D:\opencode\3Dprint\pet-relief\.venv\Scripts\python.exe D:\opencode\3Dprint\pet-
 - 圆版**不出 17 瓣花瓣稿**（花瓣稿是从扇贝框推的，附上去客户会拿错）：单套跳过 `petal_crop.py`，批量加 `--no-petals`。
 - 批量同一个图案出圆版：`run_batch.py --plan ... --frame-mode ignore --round-rim 8 --no-petals`，验收会实测浮雕最高点外接圆、核对留白与设定差 ≤0.35mm。
 - 尺寸链不变：内腔 = `--size`，底模仍按 `cutter_clearance` 内缩（90 的圆 → 底模 φ88.4）。
+
+## 印章线：定位圈（底模凸墙 + 实心浅坑，默认不打穿）
+
+```text
+.venv\Scripts\python.exe src\stamp_pipeline.py --input "原图.png" --out out\<job> ^
+  --size 90 --thr 128 --locator-ring 5 --locator-wall 1.0 --locator-h 1.0 --locator-clear-top 3
+```
+
+- `--locator-ring DIA`：内径，给了才做（常用 5）。`--locator-wall` 墙厚（默认 1.0，贴边自动收窄）、`--locator-h` 墙高 = 盲坑深（默认 1.0）、`--locator-clear-top` φDIA 圆顶距成品轮廓（默认 3.0）、`--locator-at top-center|X,Y`。
+- **默认不打穿**；只有要「吸管从孔里穿下去绑绳」才加 `--locator-through`（euler 由 2 变 0）。
+- 环长在底模**平坦顶面**（凸模 = `base_thickness + relief`，凹模 = `base_thickness`），成品总高 +`--locator-h`。
+- `report.json` 落 `locator_ring`（dia/wall/outer_dia/height/through/pit_depth/center/clear_top/ring_out_to_edge/expected_volume_mm3）；体积闭式差 <0.5%。异形剪影走 `tools\wing_mold.py`（参数同名）。口径与坑见 `references/locator-ring.md`。
 
 ## 印章线：花瓣稿 PNG（每套必出）
 

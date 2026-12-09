@@ -56,6 +56,11 @@ try:                       # 同目录模块（脚本直接运行时可用）
 except ImportError:        # 作为包导入时
     from . import scad_engine
 
+try:                       # 定位圈（底模凸墙 + 盲坑/通孔），口径见 references/locator-ring.md
+    import locator_ring
+except ImportError:
+    from . import locator_ring
+
 # --------------------------------------------------------------------------- #
 # 1. 读图 -> 二值掩码
 # --------------------------------------------------------------------------- #
@@ -1124,6 +1129,18 @@ def _probe(path):
             int(len(m.faces)), bool(m.is_watertight), round(float(m.volume) / 1000.0, 2))
 
 
+def rounded_rect(w_mm: float, h_mm: float, r_mm: float, resolution: int = 24):
+    """圆角矩形（中心在原点）：直边保持直线，四角按 r_mm 倒圆（r 自动不超过短边一半）。"""
+    w = max(float(w_mm), 0.4)
+    h = max(float(h_mm), 0.4)
+    r = max(0.0, min(float(r_mm), min(w, h) / 2.0 - 1e-6))
+    box = Polygon([(-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2)])
+    if r <= 1e-6:
+        return box
+    return box.buffer(-r, join_style="round", resolution=resolution).buffer(
+        r, join_style="round", resolution=resolution)
+
+
 def write_manifest(job_dir: Path, job: str, report: dict, args,
                    base_stl: Path, cutter_stl, watertight: bool, plate_stl=None):
     """写 out/<job>/MANIFEST.md：这批出了哪些文件、哪些能直接打印。"""
@@ -1132,7 +1149,14 @@ def write_manifest(job_dir: Path, job: str, report: dict, args,
     sink = getattr(args, "relief_mode", "raise") == "sink"
     mode_txt = (f"凹模（图案下沉 {args.relief}mm，成品图案凸起，槽壁外张 {args.cavity_draft}°）"
                 if sink else f"凸模（浮雕 {args.relief}mm，成品图案凹陷）")
-    head = (f"> 输入 `{Path(args.input).name}` · 成品 {args.size}mm · {mode_txt} · "
+    if getattr(args, "size_ref", "part") == "art":
+        art = (report or {}).get("art_size_mm") or [0, 0]
+        base = (report or {}).get("base_size_mm") or [0, 0]
+        size_txt = (f"图案 {art[0]:g}×{art[1]:g}mm · 底座 {base[0]:g}×{base[1]:g}mm"
+                    f"（边 {args.base_edge:g}mm，{report.get('base_shape', 'fit')}）")
+    else:
+        size_txt = f"成品 {args.size}mm"
+    head = (f"> 输入 `{Path(args.input).name}` · {size_txt} · {mode_txt} · "
             f"底板 {args.base_thickness}mm · 最小线宽 {args.min_stroke or '不改'}")
     if getattr(args, "close_gap", 0) > 0:
         head += f" · 窄缝闭合 {args.close_gap}mm（填实）"
@@ -1220,8 +1244,10 @@ def main(argv=None):
     ap.add_argument("--input", required=True, help="输入线稿 PNG/JPG")
     ap.add_argument("--out", required=True, help="输出前缀（不含扩展名）")
     ap.add_argument("--size", type=float, default=85.0, help="成品最大外形尺寸 mm（默认 85）")
-    ap.add_argument("--base-thickness", type=float, default=3.0, help="底板厚度 mm（默认 3）")
-    ap.add_argument("--relief", type=float, default=2.5, help="图案凸起高度 mm（默认 2.5）")
+    ap.add_argument("--base-thickness", type=float, default=None,
+                    help="底板厚度 mm（切模件默认 3；印章件 --size-ref art 默认 10）")
+    ap.add_argument("--relief", type=float, default=None,
+                    help="图案凸起/下沉高度 mm（切模件默认 2.5；印章件 --size-ref art 默认 6）")
     ap.add_argument("--relief-mode", choices=["raise", "sink"], default="raise",
                     help="raise=图案凸起成印章，压出来是凹线（默认）\n"
                          "sink=图案下沉成凹槽（凹模），压出来是凸线；凹槽自动带脱模锥度")
@@ -1245,6 +1271,22 @@ def main(argv=None):
     ap.add_argument("--round-rim", type=float, default=None, metavar="MM",
                     help="圆底件（--frame-mode ignore/keep）图案外接圆到圆边的等距留白，默认取 --margin；"
                          "8=徽章观感，6=偏满，10=大留白")
+    ap.add_argument("--size-ref", choices=["part", "art"], default="part",
+                    help="--size 指什么（2026-12-07 新增）：\n"
+                         "part=成品外轮廓/边框内腔（默认，切模口径 = 老行为）\n"
+                         "art=图案最大外框（印章口径：底座 = 图案 + 2×--base-edge）")
+    ap.add_argument("--base-edge", type=float, default=3.0, metavar="MM",
+                    help="仅 --size-ref art：图案外框到成品外沿的等距边 mm（默认 3）")
+    ap.add_argument("--base-shape", choices=["fit", "square", "round", "silhouette"],
+                    default=None,
+                    help="仅 --size-ref art 的底座形状：\n"
+                         "fit=图案外框 + 2×edge 的圆角矩形（默认）\n"
+                         "square=边长 --size + 2×edge 的正方形\n"
+                         "round=图案外接圆 + edge 的圆\n"
+                         "silhouette=沿图案剪影外扩 edge")
+    ap.add_argument("--corner-r", type=float, default=3.0, metavar="MM",
+                    help="仅 --size-ref art 且 base-shape=fit/square：圆角半径 mm（默认 3，"
+                         "自动不超过短边一半）")
     ap.add_argument("--close-gap", type=float, default=0.0,
                     help="窄缝闭合 mm：把轮廓上窄于 2×该值的凹口/窄缝填实（默认 0=不处理）")
     ap.add_argument("--hole", action="append", default=[], metavar="COL,ROW,D",
@@ -1259,6 +1301,18 @@ def main(argv=None):
                          "cutter=只边框长内岛刃、底模保持整片（粘土上只是一个闭合的三角线/可挑出来）")
     ap.add_argument("--pocket", action="append", default=[], metavar="CX,CY,RIN,ROUT,DEPTH",
                     help="底模板上铣环形沉台（模型 mm 坐标），粘土上压出一圈立体凸环；可重复")
+    ap.add_argument("--locator-ring", type=float, default=None, metavar="DIA",
+                    help="定位圈内径 mm：底模顶面凸一圈墙 + 中间实心浅坑（不打穿）。"
+                         "客户说“要个定位圈”就传这个，默认口径 φ5 / 墙 1.0×1.0 / 距边 3")
+    ap.add_argument("--locator-wall", type=float, default=1.0,
+                    help="定位圈墙厚 mm（贴边会自动收窄并在 report 里回报实际值）")
+    ap.add_argument("--locator-h", type=float, default=1.0, help="定位圈凸墙高出底模顶面 mm")
+    ap.add_argument("--locator-clear-top", type=float, default=3.0,
+                    help="φDIA 圆顶距成品边缘 mm（默认 3）")
+    ap.add_argument("--locator-at", default="top-center", metavar="top-center|X,Y",
+                    help="环心：top-center（默认，水平居中、贴顶部凹口）或 X,Y 绝对坐标")
+    ap.add_argument("--locator-through", action="store_true",
+                    help="中间打穿成通孔（仅当客户要吸管穿过）；默认不打穿")
     ap.add_argument("--rim-w", type=float, default=0.0,
                     help="一体式外沿凸边框宽度 mm（0=不做，分体模式默认 0）。\n"
                          "分体模式请用 --cutter 单独出边框，别用这个")
@@ -1320,6 +1374,13 @@ def main(argv=None):
     ap.add_argument("--no-index", action="store_true",
                     help="不刷新根目录 PRINT.md（批量出件时用，批次结束统一刷一次）")
     args = ap.parse_args(argv)
+
+    # 印章口径（--size-ref art）默认浮雕 6mm、底座 10mm（2026-12-07 定）；
+    # 切模口径（part，默认）保持浮雕 2.5 / 底板 3，订单批量不动。
+    if args.relief is None:
+        args.relief = 6.0 if args.size_ref == "art" else 2.5
+    if args.base_thickness is None:
+        args.base_thickness = 10.0 if args.size_ref == "art" else 3.0
 
     # ---- 输出布局（约定见 guides/output-layout.md）
     #   print/jobs/<job>/base.stl      可打印：底模 / 凹模
@@ -1449,16 +1510,28 @@ def main(argv=None):
     log(f"  [i] 图案：{len(pat.geoms)} 个多边形")
 
     # ---- 5. 缩放 / 镜像 / 居中
+    art_mode = args.size_ref == "art"
     ref = base_raw if (base_raw is not None and not base_raw.is_empty) else pat
+    if art_mode:
+        # 印章口径：--size = 图案最大外框；源稿外框只当废线，底座另建
+        ref = pat
+        if base_raw is not None and not base_raw.is_empty:
+            log("  [i] 印章口径：源稿外框丢弃，底座由 --base-shape/--base-edge 生成")
     _, ref_w, ref_h = geom_bounds(ref)
-    has_silhouette = base_raw is not None and not base_raw.is_empty and args.frame_mode != "ignore"
+    has_silhouette = (not art_mode) and base_raw is not None and not base_raw.is_empty \
+        and args.frame_mode != "ignore"
     # --size 指「成品尺寸」= 边框内腔 = 切出来的粘土外形（不再为 clearance 打折）。
     clr = 0.0 if (args.no_cutter or args.rim_w > 0) else args.cutter_clearance
     if clr > 0:
         log(f"  [i] 分体模式：成品 {args.size}mm = 边框内腔，底模按 {clr}mm/边 内缩")
     target = args.size - 2 * args.margin      # 底面再外扩 margin 就是内腔
     round_rim_used = None
-    if has_silhouette:
+    if art_mode:
+        s = max(args.size, 1.0) / max(ref_w, ref_h)
+        log(f"  [i] 印章口径：图案 {ref_w * s:.2f}x{ref_h * s:.2f}mm（最大边 = --size "
+            f"{args.size:g}mm），底座 = 图案 + 2×{args.base_edge:g}mm 边 "
+            f"（{args.base_shape or 'fit'}）")
+    elif has_silhouette:
         s = max(target, 1.0) / max(ref_w, ref_h)
         log(f"  [i] 参考轮廓 {ref_w:.1f}x{ref_h:.1f}px -> 比例 {s:.5f} mm/px")
     else:
@@ -1495,7 +1568,25 @@ def main(argv=None):
     base_ref_mm = place(ref)
 
     # 外轮廓 = 边框内腔 = 成品轮廓（唯一基准，底模由它缩出来）
-    if has_silhouette:
+    if art_mode:
+        # 印章：底座由图案外框 + edge 直接生成，边长与图案解耦
+        shape = args.base_shape or "fit"
+        e = float(args.base_edge)
+        w_mm, h_mm = ref_w * s, ref_h * s
+        if shape == "silhouette":
+            cavity_mm = pat_mm.buffer(e, join_style="round")
+        elif shape == "round":
+            cavity_mm = shapely.Point(0, 0).buffer(
+                math.hypot(w_mm / 2.0, h_mm / 2.0) + e, resolution=96)
+        else:
+            bw, bh = w_mm + 2 * e, h_mm + 2 * e
+            if shape == "square":
+                bw = bh = max(args.size, 1.0) + 2 * e
+            cavity_mm = rounded_rect(bw, bh, args.corner_r)
+        cb = cavity_mm.bounds
+        log(f"  [i] 底座轮廓：{shape} {cb[2]-cb[0]:.2f}x{cb[3]-cb[1]:.2f}mm"
+            f"（图案 {w_mm:.2f}x{h_mm:.2f} + 边 {e:g}mm）")
+    elif has_silhouette:
         cavity_mm = base_ref_mm.buffer(args.margin, join_style="round")
     else:
         # 圆底：成品就是 φ--size 的圆；留白由缩放阶段（--round-rim）保证，不再拿图案方框反推半径
@@ -1724,6 +1815,32 @@ def main(argv=None):
                 pocket_list.append(tuple(float(v) for v in spec.split(",")))
             except Exception:
                 pass
+    # ---- 定位圈（底模顶面凸墙 + 中间浅坑/通孔）：客户说“要定位圈”就走这里
+    locator_info = None
+    if args.locator_ring:
+        base_top = B if sink else B + D          # 环长在底模平坦顶面上
+        try:
+            mesh, locator_info = locator_ring.apply_locator_ring(
+                mesh, cavity_mm, base_mm, base_top,
+                dia=args.locator_ring, wall=args.locator_wall, height=args.locator_h,
+                clear_top=args.locator_clear_top, at=args.locator_at,
+                through=args.locator_through)
+        except Exception as e:  # noqa: BLE001
+            log(f"[x] 定位圈没建出来：{e}")
+            return 3
+        want = locator_ring.ring_expected_volume(
+            args.locator_ring, locator_info["wall_mm"], args.locator_h, base_top,
+            args.locator_through)
+        locator_info["expected_volume_mm3"] = round(want, 1)
+        log(f"  [i] 定位圈 φ{args.locator_ring:g}→φ{locator_info['outer_dia_mm']:g}"
+            f"（墙 {locator_info['wall_mm']:g}×{args.locator_h:g}mm）"
+            f"@ ({locator_info['center_mm'][0]:.1f}, {locator_info['center_mm'][1]:.1f})"
+            + ("，中间打穿成通孔" if args.locator_through
+               else f"，中间浅坑 {args.locator_h:g}mm 不打穿")
+            + f"，φ{args.locator_ring:g} 顶距成品边缘 {locator_info['clear_top_mm']:g}mm"
+            + ("（墙已自动收窄）" if locator_info["wall_narrowed"] else "")
+            + f"，闭式体积增量 {want:.1f}mm³")
+
     watertight = mesh.is_watertight
     vol = mesh.volume / 1000.0
     bb = mesh.bounds
@@ -1846,7 +1963,15 @@ def main(argv=None):
         "vectorize": dict(POTRACE_STAT) if args.vectorize == "potrace" else {"engine": "contour"},
         "scad_render_s": round(scad_seconds, 1) if scad_seconds else None,
         "size_mm": args.size,
-        "size_semantics": "成品尺寸（分体模式下 = 边框内腔；底模再内缩 cutter_clearance）",
+        "size_ref": args.size_ref,
+        "size_semantics": ("图案最大外框（印章口径：底座 = 图案 + 2×base_edge）" if art_mode
+                           else "成品尺寸（分体模式下 = 边框内腔；底模再内缩 cutter_clearance）"),
+        "art_size_mm": ([round(ref_w * s, 2), round(ref_h * s, 2)] if art_mode else None),
+        "base_edge_mm": (round(float(args.base_edge), 2) if art_mode else None),
+        "base_shape": ((args.base_shape or "fit") if art_mode
+                       else ("frame_silhouette" if has_silhouette else "round")),
+        "base_size_mm": [round(float(base_mm.bounds[2] - base_mm.bounds[0]), 2),
+                         round(float(base_mm.bounds[3] - base_mm.bounds[1]), 2)],
         "stamp_size_mm": [round(float(bb[1][i] - bb[0][i]), 2) for i in range(2)],
         "round_rim_mm": round(round_rim_used, 3) if round_rim_used is not None else None,
         "art_diameter_mm": (round(args.size - 2 * round_rim_used, 3)
@@ -1863,6 +1988,7 @@ def main(argv=None):
         "mirrored": not args.no_mirror,
         "close_gap_mm": args.close_gap,
         "holes": [{"x": round(x, 2), "y": round(y, 2), "d_mm": d} for x, y, d in hole_info],
+        "locator_ring": locator_info,
         "min_stroke_mm": args.min_stroke,
         "stroke_cap_mm": args.stroke_cap or None,
         "stroke_capped_parts": len(capped),
