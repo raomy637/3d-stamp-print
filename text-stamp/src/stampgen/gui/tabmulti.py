@@ -203,7 +203,7 @@ class MultiPanel(ttk.Frame):
 
     def _on_defaults_changed(self) -> None:
         try:
-            w, h, gap, _cap = self._read_defaults()
+            w, h, gap, cap = self._read_defaults()
         except ValueError:
             return
         for entry in self._cards:
@@ -211,6 +211,11 @@ class MultiPanel(ttk.Frame):
             spec.area_w_mm = w
             spec.area_h_mm = h
             spec.line_gap_mm = gap
+            spec.size_cap_mm = cap
+            entry["var_w"].set(f"{w:g}")
+            entry["var_h"].set(f"{h:g}")
+            entry["var_gap"].set(f"{gap:g}")
+            entry["var_cap"].set(f"{cap:g}")
             entry["dirty"] = True
         self.sync_to_cfg()
         self._refresh_all()
@@ -221,12 +226,14 @@ class MultiPanel(ttk.Frame):
     def parse(self) -> None:
         app = self.app
         try:
-            w, h, gap, _cap = self._read_defaults()
+            w, h, gap, cap = self._read_defaults()
         except ValueError as exc:
             messagebox.showerror(widgets.APP_TITLE, str(exc))
             return
         raw = self.txt_input.get("1.0", "end")
         specs = block.parse_cards(raw, area_w_mm=w, area_h_mm=h, line_gap_mm=gap)
+        for spec in specs:
+            spec.size_cap_mm = cap
         self.sync_to_cfg()
 
         self._cards = []
@@ -252,10 +259,13 @@ class MultiPanel(ttk.Frame):
 
     def add_blank(self) -> None:
         try:
-            w, h, gap, _cap = self._read_defaults()
+            w, h, gap, cap = self._read_defaults()
         except ValueError:
             return
-        spec = block.CardSpec(text="", lines=[""], area_w_mm=w, area_h_mm=h, line_gap_mm=gap)
+        spec = block.CardSpec(
+            text="", lines=[""], area_w_mm=w, area_h_mm=h,
+            line_gap_mm=gap, size_cap_mm=cap,
+        )
         entry: dict = {
             "spec": spec, "fit": None, "excluded": False,
             "job": None, "photo": None, "dirty": True,
@@ -300,7 +310,7 @@ class MultiPanel(ttk.Frame):
         body.pack(fill="x", pady=(4, 0))
         body.columnconfigure(0, weight=1)
         # 1/2 列给最小宽度：文案框吃剩余宽度，三栏在每张卡之间对齐
-        body.columnconfigure(1, weight=0, minsize=270)
+        body.columnconfigure(1, weight=0, minsize=310)
         body.columnconfigure(2, weight=0, minsize=118)
 
         text = tk.Text(
@@ -322,20 +332,36 @@ class MultiPanel(ttk.Frame):
         param = ttk.Frame(body)
         param.grid(row=0, column=1, sticky="nsew", padx=(0, 10))
         param.columnconfigure(1, weight=1)
-        ttk.Label(param, text="可用宽").grid(row=0, column=0, sticky="e", padx=(0, 6))
-        entry["lbl_area_w"] = ttk.Label(param, text="")
-        entry["lbl_area_w"].grid(row=0, column=1, sticky="w")
-        ttk.Label(param, text="可用高").grid(row=0, column=2, sticky="e", padx=(10, 6))
-        entry["lbl_area_h"] = ttk.Label(param, text="")
-        entry["lbl_area_h"].grid(row=0, column=3, sticky="w")
-        ttk.Label(param, text="行距").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(4, 0))
-        entry["lbl_gap"] = ttk.Label(param, text="")
-        entry["lbl_gap"].grid(row=1, column=1, sticky="w", pady=(4, 0))
-        ttk.Label(param, text="字号").grid(row=1, column=2, sticky="e", padx=(10, 6), pady=(4, 0))
-        entry["lbl_size"] = ttk.Label(param, text="", background="#f0f0ee")
-        entry["lbl_size"].grid(row=1, column=3, sticky="w", pady=(4, 0))
+        param.columnconfigure(3, weight=1)
+
+        spec = entry["spec"]
+        entry["var_w"] = tk.StringVar(value=f"{spec.area_w_mm:g}")
+        entry["var_h"] = tk.StringVar(value=f"{spec.area_h_mm:g}")
+        entry["var_gap"] = tk.StringVar(value=f"{spec.line_gap_mm:g}")
+        entry["var_cap"] = tk.StringVar(
+            value=f"{(spec.size_cap_mm or self.app.cfg.multi.size_cap_mm):g}"
+        )
+
+        # 每件可能都不一样：四项都做成可改，改完只重算这一张卡
+        cells = [
+            ("可用宽", entry["var_w"], 0, 0),
+            ("可用高", entry["var_h"], 2, 0),
+            ("行距", entry["var_gap"], 0, 1),
+            ("字号上限", entry["var_cap"], 2, 1),
+        ]
+        for label, var, col, row in cells:
+            ttk.Label(param, text=label).grid(
+                row=row, column=col, sticky="e", padx=(0, 4), pady=(4 if row else 0, 0)
+            )
+            ent = ttk.Entry(param, textvariable=var, width=5)
+            ent.grid(
+                row=row, column=col + 1, sticky="w", padx=(0, 10), pady=(4 if row else 0, 0)
+            )
+            ent.bind("<FocusOut>", lambda _e, e=entry: self._on_card_param(e))
+            ent.bind("<Return>", lambda _e, e=entry: self._on_card_param(e))
+
         entry["lbl_summary"] = ttk.Label(
-            param, text="", foreground=widgets.COLOR_MUTED, wraplength=258, justify="left"
+            param, text="", foreground=widgets.COLOR_MUTED, wraplength=330, justify="left"
         )
         entry["lbl_summary"].grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
@@ -354,6 +380,39 @@ class MultiPanel(ttk.Frame):
         entry["preview_item"] = entry["preview"].create_image(39, 39, anchor="center")
 
     # ---------------- 求解与预览 ----------------
+
+    def _on_card_param(self, entry: dict) -> None:
+        """卡片里的四项参数改完只重算这一张；非法值退回原值。"""
+        spec = entry["spec"]
+
+        def num(var: tk.StringVar, label: str, lo: float, hi: float, old: float) -> float:
+            raw = (var.get() or "").strip()
+            try:
+                value = float(raw)
+            except ValueError:
+                var.set(f"{old:g}")
+                self.app._set_status(f"{label} 不是有效数字：{raw!r}")
+                return old
+            if not lo <= value <= hi:
+                var.set(f"{old:g}")
+                self.app._set_status(f"{label} 需在 {lo:g}~{hi:g} 之间")
+                return old
+            return value
+
+        spec.area_w_mm = num(entry["var_w"], "可用宽", 10.0, 100.0, spec.area_w_mm)
+        spec.area_h_mm = num(entry["var_h"], "可用高", 10.0, 100.0, spec.area_h_mm)
+        spec.line_gap_mm = num(entry["var_gap"], "行距", 2.0, 6.0, spec.line_gap_mm)
+        spec.size_cap_mm = num(
+            entry["var_cap"],
+            "字号上限",
+            3.0,
+            12.0,
+            spec.size_cap_mm or self.app.cfg.multi.size_cap_mm,
+        )
+        entry["dirty"] = False
+        self._solve_entry(entry)
+        self._refresh_summary()
+        self.app._schedule_persist()
 
     def _schedule_card_edit(self, entry: dict) -> None:
         if entry["job"]:
@@ -382,11 +441,12 @@ class MultiPanel(ttk.Frame):
             entry["lbl_summary"].configure(text="字体不可用")
             return
         fm = app.library.metrics(face)
+        spec = entry["spec"]
         fit = block.solve_card(
-            entry["spec"],
+            spec,
             fm,
             margin_mm=app.cfg.geometry.margin_mm,
-            size_cap=app.cfg.multi.size_cap_mm,
+            size_cap=spec.size_cap_mm or app.cfg.multi.size_cap_mm,
             size_floor=app.cfg.multi.size_floor_mm,
         )
         entry["fit"] = fit
@@ -413,11 +473,6 @@ class MultiPanel(ttk.Frame):
         pill_text, pill_fg, pill_bg = self._pill(fit)
         entry["pill"].configure(text=pill_text, foreground=pill_fg, background=pill_bg)
 
-        entry["lbl_area_w"].configure(text=f"{fit.area_w_mm:g}")
-        entry["lbl_area_h"].configure(text=f"{fit.area_h_mm:g}")
-        entry["lbl_gap"].configure(text=f"{fit.line_gap_mm:g}")
-        entry["lbl_size"].configure(text=f"{fit.font_size_mm:.2f}")
-
         # 行数按求解结果数（含件内空行），空行单独标出来，免得以为漏排了一行
         n = len(fit.lines)
         blanks = sum(1 for ln in fit.lines if not ln.strip())
@@ -432,12 +487,16 @@ class MultiPanel(ttk.Frame):
         elif fit.status == "empty":
             summary = "文案为空"
         else:
-            summary = f"{head} · 字面 {fit.width_mm:.1f}×{fit.height_mm:.1f}"
+            summary = head
 
         base_w, base_h = fit.base_size_mm
-        # 底座尺寸并进摘要行：预览下面不再单独占一行，卡片能矮一截
+        # 字面 / 底座 / 实际字号都并进摘要行，卡片里不再单独占行
         entry["lbl_summary"].configure(
-            text=f"{summary} · 底座 {base_w:.0f}×{base_h:.0f}"
+            text=(
+                f"{summary} · 字面 {fit.width_mm:.1f}×{fit.height_mm:.1f}"
+                f" · 底座 {base_w:.0f}×{base_h:.0f}"
+                f" · 字号 {fit.font_size_mm:.2f}"
+            )
         )
         face = self.app._current_face()
         if face is None:

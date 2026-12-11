@@ -297,6 +297,9 @@ class CardSpec:
     line_gap_mm: float = 2.5
     """该件设定的行距净空（相邻两行墨迹之间）。"""
 
+    size_cap_mm: float = 0.0
+    """该件的字号上限；0 表示沿用批次默认（``cfg.multi.size_cap_mm``）。"""
+
     notes: list[str] = field(default_factory=list)
     """解析层提示（超限 / 截断等），不阻塞求解。"""
 
