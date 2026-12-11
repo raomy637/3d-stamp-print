@@ -11,6 +11,7 @@ ASCII-only source: the target's console code page mangles non-ASCII literals.
 
 from __future__ import annotations
 
+import argparse
 import ctypes
 import ctypes.wintypes as wt
 import subprocess
@@ -80,6 +81,12 @@ def capture(hwnd: int, path: Path) -> tuple[int, int]:
 
 
 def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cards", default=str(CARDS))
+    ap.add_argument("--out", default=str(OUT))
+    ap.add_argument("--widen", default="", help="index:area_w[,index:area_w...]")
+    args = ap.parse_args()
+
     sys.path.insert(0, str(SRC))
     import tkinter as tk
 
@@ -102,7 +109,7 @@ def main() -> int:
     root.update()
     time.sleep(0.8)
 
-    text = CARDS.read_text(encoding="utf-8")
+    text = Path(args.cards).read_text(encoding="utf-8")
     panel = app.panel_multi
     panel.txt_input.delete("1.0", "end")
     panel.txt_input.insert("1.0", text)
@@ -112,18 +119,34 @@ def main() -> int:
     time.sleep(1.2)
     print(f"[OK] parsed {len(panel._cards)} cards")
 
+    for pair in [p for p in args.widen.split(",") if p.strip()]:
+        idx_s, w_s = pair.split(":")
+        idx, w = int(idx_s), float(w_s)
+        entry = panel._cards[idx - 1]
+        # 走界面自己的入口：改卡片输入框的值再让面板重算，截图里显示的也是 55
+        entry["var_w"].set(f"{w:g}")
+        panel._on_card_param(entry)
+        print(f"[OK] card {idx} area_w -> {w:g}")
+    if args.widen.strip():
+        root.update_idletasks()
+        root.update()
+        time.sleep(1.2)
+
     hwnd = find_window("\u5370\u7ae0")
     if not hwnd:
         print("[FAIL] window not found")
         return 1
-    w, h = capture(hwnd, OUT)
-    print(f"[OK] captured {OUT} {w}x{h}")
+    w, h = capture(hwnd, Path(args.out))
+    print(f"[OK] captured {args.out} {w}x{h}")
 
     for i, entry in enumerate(panel._cards, start=1):
         fit = entry.get("fit")
         spec = entry["spec"]
-        print(f"  card {i}: lines={spec.lines} fit={None if fit is None else fit.status} "
-              f"size={None if fit is None else round(fit.font_size_mm, 2)}")
+        base = None if fit is None else fit.base_size_mm
+        print(f"  card {i}: lines={spec.lines} area_w={spec.area_w_mm:g} "
+              f"fit={None if fit is None else fit.status} "
+              f"size={None if fit is None else round(fit.font_size_mm, 2)} "
+              f"base={None if base is None else (round(base[0], 1), round(base[1], 1))}")
     root.destroy()
     print("DONE_EXIT_0")
     return 0
