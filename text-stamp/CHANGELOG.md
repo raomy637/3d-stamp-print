@@ -8,6 +8,53 @@
 
 ---
 
+## 3.0.0 — 多行印章 tab（2026-12-11）
+
+一个印章上排多行名字：`The Hanson` / `family` 这种两行章，一次批量出十几件，不用再逐件手调字号。
+
+### 新增
+
+- **多行印章 tab**：左边批量粘贴文案，`解析为印章` 拆成卡片流；每张卡片可改文案、
+  实时看求解结果（可用宽 / 可用高 / 行距 / 字号 + 底座尺寸）与预览图，跑完出 STL
+- **卡片解析规则**：空行分件；整行 `||` 表示件内空行；行内 `|` 或 `||` 强制换行；
+  单批上限 50 件、单件上限 12 行（超限只标记提示，不丢件）
+- **求解口径**：字号上限 6mm、下限 3mm；放不下先等比缩字号，再压行距（2.0~6.0mm），
+  仍超就标 `overflow` 并报超量毫米数，不静默出坏件
+- **多行批次产物**：`INDEX.md` + `json/manifest.json` + 每件 `preview.png` /
+  `report.json` / STL + `preview_all.png` 总览图
+- **配置分四区（v3）**：`geometry` / `runtime` / `single` / `multi` / `ui`；
+  读旧 v2 配置自动迁移并留 `stampgen_config.json.bak`，写回一律 v3
+- **几何口径独立成 `core/geometry.py`**：可用区、留白、底座高、浮雕高集中一处，
+  可用区 10~100mm 校验
+- **单行尺寸基线工具** `tools/snapshot_single.py`：20 个代表名字的底座宽 / 长 / 字号 /
+  间距 / 宽度五位小数快照，重构前后逐位比对
+- **`tools/gui_boot_check.py`**：进程内构造主窗口的秒级自检；
+  `tools/gui_smoke.py` 仍负责拉起打包 exe + 截图
+
+### 变更
+
+- **源码按层拆分**（`stampgen` 根目录 9 个大文件 → `core/` 单一职责模块）：
+  纯计算层 `core/{result,ink,single,block,geometry,naming,render,batch,preview}.py`
+  不 import tkinter，`metrics.py` / `validate.py` 退化为门面，对外接口不变
+- **界面拆外壳**：`gui/app.py` 1201 → 722 行，单行逻辑进 `gui/tabsingle.py`，
+  通用部件进 `gui/widgets.py`；字段、默认值、回调、结果表列全部无损搬运
+- **换行按词缝合修正**：`A HAPPY` 不再被拼成 `AHAPPY`（原逻辑只看首项是否单字符）
+
+### 兼容
+
+- **单行出件与 2.2.8 逐位一致**：`tools/snapshot_single.py` 20/20 通过，
+  底座宽 / 长 / 字号 / 间距 / 宽度五位小数完全相同
+- **配置向后兼容**：直接读 v2.2.8 的 `stampgen_config.json`（含嵌套 `spec` 形态），
+  认不得的键原样保留在顶层
+
+### 已知限制
+
+- 多行预览是 Pillow 绘制，不含几何加粗的外扩量，比成品略细；缺字形不拦截，
+  仍由既有校验流程负责
+- 多行 tab 不做字距压缩（单行那个 `fit` 会压），超宽优先缩字号、再按空格拆词
+
+---
+
 ## 未发布 — 文档治理（2026-11-06）
 
 ### 变更
