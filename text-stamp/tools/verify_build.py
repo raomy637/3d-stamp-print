@@ -159,9 +159,16 @@ def step_batch() -> None:
     batches = sorted(p for p in base.glob("*") if p.is_dir()) if base.is_dir() else []
     outdir = batches[-1] if batches else base
     stls = sorted(outdir.glob("*.stl")) if outdir.is_dir() else []
-    manifest = outdir / "json" / "manifest.json"
-    ok = cp.returncode == 0 and len(stls) == 2 and manifest.is_file()
+    extra = (
+        sorted(p.relative_to(outdir).as_posix() for p in outdir.rglob("*") if not p.is_file())
+        if outdir.is_dir()
+        else []
+    )
+    # 批次目录里只应有 STL：没有子目录、没有 manifest
+    ok = cp.returncode == 0 and len(stls) == 2 and not extra
     detail = f"{len(stls)} 个 STL，耗时 {time.time() - started:.0f}s"
+    if extra:
+        detail += f"，多余目录 {extra}"
     check(ok, "批量生成 STL", detail)
     print("\n".join("      " + ln for ln in cp.stdout.strip().splitlines()[-6:]), flush=True)
     if not ok:
