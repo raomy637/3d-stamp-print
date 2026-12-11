@@ -231,8 +231,10 @@ class MultiPanel(ttk.Frame):
             return
         raw = self.txt_input.get("1.0", "end")
         specs = block.parse_cards(raw, area_w_mm=w, area_h_mm=h, line_gap_mm=gap)
+        mode = self._case_mode()
         for spec in specs:
             spec.size_cap_mm = cap
+            self._cased_spec(spec, mode)
         self.sync_to_cfg()
 
         self._cards = []
@@ -244,11 +246,59 @@ class MultiPanel(ttk.Frame):
             entry: dict = {
                 "spec": spec, "fit": None, "excluded": excluded,
                 "job": None, "photo": None, "dirty": True,
+                "raw_text": "\n".join(getattr(spec, "raw_lines", spec.lines)),
             }
             self._cards.append(entry)
             self._build_card_widget(entry)
         self._refresh_all()
         app._schedule_persist()
+
+    # ---------- 大小写（方案 A：多行也真生效） ----------
+
+    def _case_mode(self) -> str:
+        return self.app._case_label_to_key.get(self.app.var_case.get(), "keep")
+
+    @staticmethod
+    def _cased_lines(lines: list[str], mode: str) -> list[str]:
+        from ..core import naming
+
+        return naming.apply_case(list(lines), mode)
+
+    def _cased_spec(self, spec: block.CardSpec, mode: str) -> None:
+        """把原文按大小写转换后写回 spec，同时留一份原文供来回切换。"""
+        raw_lines = list(getattr(spec, "raw_lines", spec.lines))
+        spec.raw_lines = raw_lines
+        lines = self._cased_lines(raw_lines, mode)
+        spec.lines = lines
+        spec.text = "\n".join(lines)
+
+    def apply_case(self, mode: str) -> None:
+        """顶部「大小写」一改：每张卡片都从原文重算，再整批重排。"""
+        if not self._cards:
+            self.app._schedule_persist()
+            return
+        for entry in self._cards:
+            spec = entry["spec"]
+            raw_lines = entry.get("raw_text") or getattr(spec, "raw_lines", spec.lines)
+            entry["raw_text"] = raw_lines
+            spec.raw_lines = list(raw_lines.splitlines())
+            lines = self._cased_lines(spec.raw_lines, mode) or [""]
+            spec.lines = lines
+            spec.text = "\n".join(lines)
+            entry["text"].delete("1.0", "end")
+            entry["text"].insert("1.0", "\n".join(lines))
+            entry["text"].configure(height=self._text_rows(lines))
+            entry["dirty"] = True
+        self._refresh_all()
+        self.app._schedule_persist()
+
+    def resync(self) -> None:
+        """共用区（字体/字重/几何加粗/留白）改了：所有卡片重算并重画。"""
+        if not self._cards:
+            return
+        for entry in self._cards:
+            entry["dirty"] = True
+        self._refresh_all()
 
     def clear(self) -> None:
         self.txt_input.delete("1.0", "end")
@@ -267,7 +317,7 @@ class MultiPanel(ttk.Frame):
         )
         entry: dict = {
             "spec": spec, "fit": None, "excluded": False,
-            "job": None, "photo": None, "dirty": True,
+            "job": None, "photo": None, "dirty": True, "raw_text": "",
         }
         self._cards.append(entry)
         self._build_card_widget(entry)
@@ -430,6 +480,9 @@ class MultiPanel(ttk.Frame):
             lines = [""]
         entry["spec"].lines = lines
         entry["spec"].text = "\n".join(lines)
+        # 手改过的文字就是新原文：下次切大小写从它重算，而不是回到解析时的旧串
+        entry["raw_text"] = "\n".join(lines)
+        entry["spec"].raw_lines = list(lines)
         entry["dirty"] = True
         entry["text"].configure(height=self._text_rows(lines))
         self._solve_entry(entry)

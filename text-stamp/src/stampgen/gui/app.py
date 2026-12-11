@@ -291,7 +291,7 @@ class StampApp:
             values=[CASE_LABELS[k] for k in ("keep", "upper", "capitalize", "lower")],
         )
         self.cmb_case.grid(row=0, column=11, sticky="w", pady=2)
-        self.cmb_case.bind("<<ComboboxSelected>>", lambda _e: self._schedule_preview())
+        self.cmb_case.bind("<<ComboboxSelected>>", self._on_case_changed)
 
         # 固定高度的预览容器：图换尺寸时布局不跳
         self.preview_holder = widgets.FontPreviewHolder(box)
@@ -417,7 +417,7 @@ class StampApp:
 
     def _apply_tab_state(self) -> None:
         multi = self._active_tab == "multi"
-        # 多行由「可用区 + 自动字号」决定，这六项置灰但保留原值；切回单行即恢复
+        # 多行由「可用区 + 自动字号」决定，这几项置灰但保留原值；切回单行即恢复
         for field in (
             "base_width_mm",
             "max_width_mm",
@@ -576,6 +576,14 @@ class StampApp:
             self.root.after_cancel(self._preview_job)
         self._preview_job = self.root.after(250, self.panel.preview)
         self._schedule_persist()
+
+    def _on_case_changed(self, _event=None) -> None:
+        """多行没有清单这一步，切换大小写要当场改写卡片文字再重排。"""
+        mode = self._case_label_to_key.get(self.var_case.get(), "keep")
+        multi = getattr(self, "panel_multi", None)
+        if multi is not None:
+            multi.apply_case(mode)
+        self.panel.preview()
 
     # ---------------- 配置 ----------------
 

@@ -22,7 +22,7 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Sequence
@@ -31,7 +31,7 @@ from .. import openscad, paths
 from ..config import AppConfig
 from ..fonts import FontLibrary
 from .block import CardSpec, solve_card
-from .naming import file_stem
+from .naming import apply_case, file_stem
 from .render import RenderParams
 from .single import resolve_curve
 
@@ -171,6 +171,20 @@ def _params_for(
     )
 
 
+def _with_case(card: CardSpec, mode: str) -> CardSpec:
+    """多行也吃顶部「大小写」。
+
+    GUI 在卡片上已经转过一次（转完的文本对同一 mode 再转一遍不变），
+    这里兜的是 CLI / 直接调 ``run_multi`` 的路径，保证两条入口口径一致。
+    """
+    if mode not in ("upper", "lower", "capitalize"):
+        return card
+    lines = apply_case(card.lines, mode)
+    if lines == list(card.lines):
+        return card
+    return replace(card, lines=lines, text="\n".join(lines))
+
+
 def run_multi(
     cfg: AppConfig,
     cards: Sequence[CardSpec],
@@ -200,6 +214,7 @@ def run_multi(
     base_h = cfg.geometry.base_height_mm
     size_cap = cfg.multi.size_cap_mm
     size_floor = cfg.multi.size_floor_mm
+    case_mode = cfg.spec.effective_case()
 
     report = MultiReport(
         output_dir=output_dir, font_label=face.label, total=len(cards)
@@ -239,6 +254,7 @@ def run_multi(
     used_stems: dict[str, int] = {}
 
     def process(index: int, card: CardSpec) -> CardResult:
+        card = _with_case(card, case_mode)
         name = _card_name(card)
         folder_name = _unique_folder(file_stem(name), used_stems)
         if cancel is not None and cancel.is_set():
