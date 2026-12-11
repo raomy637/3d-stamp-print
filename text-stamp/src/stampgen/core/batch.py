@@ -248,8 +248,10 @@ def run_multi(
             tick(name, "跳过")
             return result
 
+        # 每件可以单独给字号上限；没给就沿用批次默认
+        card_cap = card.size_cap_mm or size_cap
         fit = solve_card(
-            card, fm, margin_mm=margin, size_cap=size_cap, size_floor=size_floor
+            card, fm, margin_mm=margin, size_cap=card_cap, size_floor=size_floor
         )
         result = CardResult(
             index=index,
