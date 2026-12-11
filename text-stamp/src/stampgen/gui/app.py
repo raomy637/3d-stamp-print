@@ -83,7 +83,7 @@ class StampApp:
         """字段名 → 输入框，用于「采用」之后聚焦选中。"""
 
         root.title(APP_TITLE)
-        root.geometry("1160x920")
+        root.geometry("1240x980")
         root.minsize(1040, 800)
         self._set_icon()
 
@@ -314,33 +314,33 @@ class StampApp:
         paths.columnconfigure(1, weight=1, minsize=300)
         paths.columnconfigure(4, weight=1, minsize=300)
 
-        ttk.Label(paths, text="OpenSCAD").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Label(paths, text="OpenSCAD").grid(row=0, column=0, sticky="w", pady=1)
         ttk.Entry(paths, textvariable=self.var_openscad).grid(
-            row=0, column=1, sticky="we", padx=(6, 6), pady=3
+            row=0, column=1, sticky="we", padx=(6, 6), pady=1
         )
-        ttk.Button(paths, text="选择", width=6, command=self._pick_openscad).grid(row=0, column=2, pady=3)
+        ttk.Button(paths, text="选择", width=6, command=self._pick_openscad).grid(row=0, column=2, pady=1)
 
-        ttk.Label(paths, text="模板 scad").grid(row=0, column=3, sticky="w", padx=(18, 0), pady=3)
+        ttk.Label(paths, text="模板 scad").grid(row=0, column=3, sticky="w", padx=(18, 0), pady=1)
         ttk.Entry(paths, textvariable=self.var_template).grid(
-            row=0, column=4, sticky="we", padx=(6, 6), pady=3
+            row=0, column=4, sticky="we", padx=(6, 6), pady=1
         )
-        ttk.Button(paths, text="选择", width=6, command=self._pick_template).grid(row=0, column=5, pady=3)
+        ttk.Button(paths, text="选择", width=6, command=self._pick_template).grid(row=0, column=5, pady=1)
 
         # 第二行：输出目录整行铺开
         out = ttk.Frame(left)
-        out.pack(fill="x", pady=(2, 0))
+        out.pack(fill="x", pady=(0, 0))
         out.columnconfigure(1, weight=1)
-        ttk.Label(out, text="输出目录").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Label(out, text="输出目录").grid(row=0, column=0, sticky="w", pady=1)
         ent_out = ttk.Entry(out, textvariable=self.var_outroot)
-        ent_out.grid(row=0, column=1, sticky="we", padx=(6, 6), pady=3)
+        ent_out.grid(row=0, column=1, sticky="we", padx=(6, 6), pady=1)
         # 手改路径后「实际输出」要跟着变
         ent_out.bind("<FocusOut>", lambda _e: self._refresh_output_label())
         ent_out.bind("<Return>", lambda _e: self._refresh_output_label())
-        ttk.Button(out, text="选择", width=6, command=self._pick_outroot).grid(row=0, column=2, pady=3)
+        ttk.Button(out, text="选择", width=6, command=self._pick_outroot).grid(row=0, column=2, pady=1)
 
         # 第三行：开关 + 并发 + 实际输出提示
         opt = ttk.Frame(left)
-        opt.pack(fill="x", pady=(4, 0))
+        opt.pack(fill="x", pady=(2, 0))
         ttk.Checkbutton(
             opt,
             text="完成后自动打开输出文件夹",
@@ -543,7 +543,8 @@ class StampApp:
             f"{CASE_LABELS.get(self._case_mode(), '保持原样')} · "
             f"{'字符等距' if even else '字体原字距'}，与实际打印一致"
         )
-        width = max(self.preview_holder.winfo_width() - 16, 480)
+        # 预览条现在占满整行：宽度给够，但限高，别把中间的内容区挤没了
+        width = min(max(self.preview_holder.winfo_width() - 16, 480), 700)
         rendered = fontpreview.render_preview(
             face.path,
             text,

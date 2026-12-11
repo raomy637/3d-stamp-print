@@ -48,14 +48,17 @@ class MultiPanel(ttk.Frame):
 
     def _build_left(self) -> None:
         left = ttk.Frame(self)
-        left.grid(row=0, column=0, sticky="nsw", padx=(0, 10))
+        left.grid(row=0, column=0, sticky="nsew", padx=(0, 10))
         left.columnconfigure(0, weight=1)
+        # 粘贴框吃掉左栏剩余高度：内容多时不用在小框里滚
+        left.rowconfigure(0, weight=1)
 
         paste = ttk.LabelFrame(left, text=" 批量粘贴 ", padding=(8, 6))
-        paste.grid(row=0, column=0, sticky="new")
+        paste.grid(row=0, column=0, sticky="nsew")
         paste.columnconfigure(0, weight=1)
+        paste.rowconfigure(0, weight=1)
         self.txt_input = tk.Text(
-            paste, height=4, width=36, wrap="word", undo=True, relief="solid", borderwidth=1
+            paste, height=12, width=36, wrap="word", undo=True, relief="solid", borderwidth=1
         )
         scroll = ttk.Scrollbar(paste, orient="vertical", command=self.txt_input.yview)
         self.txt_input.configure(yscrollcommand=scroll.set)
@@ -70,27 +73,19 @@ class MultiPanel(ttk.Frame):
         )
         rules.grid(row=1, column=0, sticky="we", pady=(8, 0))
         rules.columnconfigure(0, weight=1)
+        # 规则压成一段自动折行：占两行就够，把高度留给粘贴框
         tk.Label(
             rules,
-            text="空行 = 分件　回车 = 件内换行",
+            text=(
+                "空行 = 分件　回车 = 件内换行　整行 || = 件内空一行\n"
+                "行内 | 也可强制换行；单批 ≤50 件，单件 ≤12 行"
+            ),
             background="#f4f7f1",
             foreground=widgets.COLOR_MUTED,
             justify="left",
-        ).pack(anchor="w", padx=8, pady=(4, 0))
-        tk.Label(
-            rules,
-            text="整行写 || = 件内空一行；行内 | 也可强制换行",
-            background="#f4f7f1",
-            foreground=widgets.COLOR_MUTED,
-            justify="left",
-        ).pack(anchor="w", padx=8, pady=(0, 4))
-        tk.Label(
-            rules,
-            text="单批最多 50 件，单件最多 12 行",
-            background="#f4f7f1",
-            foreground=widgets.COLOR_MUTED,
-            justify="left",
-        ).pack(anchor="w", padx=8, pady=(0, 4))
+            anchor="w",
+            wraplength=330,
+        ).pack(fill="x", padx=8, pady=4)
 
         defaults = ttk.LabelFrame(left, text=" 默认可用区 ", padding=(8, 6))
         defaults.grid(row=2, column=0, sticky="we", pady=(8, 0))
@@ -154,6 +149,22 @@ class MultiPanel(ttk.Frame):
             lambda _e: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
         )
         self.canvas.bind("<Configure>", self._on_canvas_resize)
+        # 滚轮只作用在卡片区：进入时挂全局绑定，离开撤销，避免和外层抢事件
+        self.canvas.bind("<Enter>", self._wheel_on)
+        self.canvas.bind("<Leave>", self._wheel_off)
+
+    def _wheel_on(self, _event=None) -> None:
+        self.canvas.bind_all("<MouseWheel>", self._on_wheel)
+
+    def _wheel_off(self, _event=None) -> None:
+        self.canvas.unbind_all("<MouseWheel>")
+
+    def _on_wheel(self, event) -> str:
+        first, last = self.canvas.yview()
+        if first <= 0.0 and last >= 1.0:  # 内容没超出，不吞事件
+            return ""
+        self.canvas.yview_scroll(-3 if event.delta > 0 else 3, "units")
+        return "break"
 
     def _on_canvas_resize(self, event) -> None:
         self.canvas.itemconfigure(self._inner_id, width=event.width)
@@ -293,6 +304,8 @@ class MultiPanel(ttk.Frame):
         text.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         text.insert("1.0", "\n".join(entry["spec"].lines))
         text.bind("<KeyRelease>", lambda _e: self._schedule_card_edit(entry))
+        # 悬停在文案框上滚轮也滚整列，否则这里像卡住
+        text.bind("<MouseWheel>", self._on_wheel)
         entry["text"] = text
 
         param = ttk.Frame(body)
