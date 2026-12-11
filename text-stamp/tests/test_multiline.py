@@ -217,3 +217,21 @@ def test_char_limit_counts_per_line(metrics_of, wide):
     """17 个字的名字会自动排成两行，不该因为「整串 17 字」被拦下。"""
     issues = validate.validate_batch(["CHRISTOPHER JAMES"], metrics_of, wide)
     assert not validate.blocking_issues(issues["CHRISTOPHER JAMES"])
+
+
+# ---------------- 7. 多行大小写（方案 A） ----------------
+
+
+def test_multi_case_applies_per_word():
+    """多行也吃顶部「大小写」：每词首字母大写，空行原样保留。"""
+    from stampgen.core.batch import _with_case
+    from stampgen.core.block import CardSpec
+
+    card = CardSpec(text="the fork family\n\nzoe", lines=["the fork family", "", "zoe"])
+    upper = _with_case(card, "upper")
+    assert upper.lines == ["THE FORK FAMILY", "", "ZOE"]
+    cased = _with_case(card, "capitalize")
+    assert cased.lines == ["The Fork Family", "", "Zoe"]
+    assert _with_case(card, "keep") is card
+    # 幂等：卡片上已经转过的文本再过一遍不会二次转坏
+    assert _with_case(cased, "capitalize").lines == cased.lines
