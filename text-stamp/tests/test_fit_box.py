@@ -113,6 +113,14 @@ def test_single_line_wraps_on_space(fm):
     assert r.overflow_w_mm == 0.0
 
 
+def test_one_long_word_is_not_split_by_characters(fm):
+    # 单词内部不硬拆：宁可判超限，也不出「SUPERCALI／FRAGILISTIC」这种断词
+    r = fit_box(["SUPERCALIFRAGILISTIC", "2026"], 40, 40, 2.5, metrics=fm)
+    assert r.status == "overflow"
+    assert r.overflow_w_mm > 0.0
+    assert "SUPERCALIFRAGILISTIC" in r.lines
+
+
 # ---------------- 行距口径：墨迹净空（字高不等也精确） ----------------
 
 

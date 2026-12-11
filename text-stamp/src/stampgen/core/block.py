@@ -442,9 +442,11 @@ def _measure_lines(
 
     行距口径与 :func:`layout_lines` 一致：``step = gap + hi(下行) − lo(上行)``，
     两行字高不等时净空也精确等于 gap。基线已整体平移到墨迹居中。
+    空行（多行印章里 ``||`` 产生的）按一个大写字母的高度占位——它不画字，
+    但要留出「一整行空」的观感，只给一个行距会挤成一条缝。
     """
-    boxes = [_ink_box(metrics, ln, size, weight) for ln in lines]
-    widths = [predict_width(metrics, ln, size, 1.0, weight) for ln in lines]
+    boxes = [_ink_box(metrics, ln or "X", size, weight) for ln in lines]
+    widths = [predict_width(metrics, ln, size, 1.0, weight) if ln else 0.0 for ln in lines]
     baselines = [0.0]
     for i in range(1, len(lines)):
         step = gap + boxes[i][1] - boxes[i - 1][0]
@@ -459,7 +461,11 @@ def _measure_lines(
 def _wrap_line(
     metrics: FaceMetrics, line: str, area_w: float, size: float, weight: float
 ) -> list[str]:
-    """兜底：某单行在字号下限仍超宽时，先按空格拆词，再按字符均衡分行。"""
+    """兜底：某单行在字号下限仍超宽时，只按**空格**拆词。
+
+    不在单词内部按字符硬拆——名字章上「SUPERCALI／FRAGILISTIC」这种断词
+    没人想要，宁可判超限跳过（单行 tab 的 ``fit`` 流程仍保留按字符兜底）。
+    """
     def width_of(chunk: str) -> float:
         return predict_width(metrics, chunk, size, 1.0, weight)
 
@@ -467,19 +473,14 @@ def _wrap_line(
         return [line]
 
     words = line.split()
-    if len(words) > 1:
-        for k in range(2, len(words) + 1):
-            parts = _balanced_split(words, k, width_of)
-            if max(width_of(p) for p in parts) <= area_w + 1e-9:
-                return parts
-        return _balanced_split(words, len(words), width_of)
-
-    chars = list(line)
-    for k in range(2, len(chars) + 1):
-        parts = _balanced_split(chars, k, width_of)
+    if len(words) <= 1:
+        # 一个词都没有空格可拆：原样返回，让它走到 overflow 报超量
+        return [line]
+    for k in range(2, len(words) + 1):
+        parts = _balanced_split(words, k, width_of)
         if max(width_of(p) for p in parts) <= area_w + 1e-9:
             return parts
-    return _balanced_split(chars, len(chars), width_of)
+    return _balanced_split(words, len(words), width_of)
 
 
 def fit_box(
@@ -502,7 +503,20 @@ def fit_box(
     """
     metrics = metrics or _default_metrics()
     weight = max(0.0, weight_mm)
-    raw = [ln.strip() for ln in (lines or []) if ln and ln.strip()]
+    # 件内空行（解析层用 || 产生）要保留：它不吃墨高，但占一个行距的净空，
+    # 这样「The Hanson / (空行) / family」才会真的排出中间那道空白。
+    # 首尾空行没有意义，直接去掉；连续空行只留一个。
+    raw = [ln.strip() for ln in (lines or [])]
+    while raw and not raw[0]:
+        raw.pop(0)
+    while raw and not raw[-1]:
+        raw.pop()
+    collapsed: list[str] = []
+    for ln in raw:
+        if not ln and collapsed and not collapsed[-1]:
+            continue
+        collapsed.append(ln)
+    raw = collapsed
 
     def _empty(status: str, message: str) -> BoxFit:
         return BoxFit(
@@ -516,10 +530,13 @@ def fit_box(
     if metrics is None:
         return _empty("invalid", "字体度量不可用，无法求解")
 
-    # 兜底：字号压到下限仍超宽的单行，按空格拆词（再不行按字符）
+    # 兜底：字号压到下限仍超宽的单行，按空格拆词
     wrapped: list[str] = []
     for ln in raw:
-        wrapped.extend(_wrap_line(metrics, ln, area_w, size_floor, weight))
+        if not ln:
+            wrapped.append("")  # 空行原样留下，只当一道净空
+        else:
+            wrapped.extend(_wrap_line(metrics, ln, area_w, size_floor, weight))
     raw = wrapped
 
     gap0 = gap
@@ -534,7 +551,7 @@ def fit_box(
     # 反解满足宽 / 高的最大字号：宽与字号成正比；
     # 高 = 各行墨高之和 + 行距净空×(n-1)，墨高也与字号成正比。
     size_w = size_cap * area_w / widest if widest > 1e-9 else float("inf")
-    ink_sum_cap = sum(ink_height_mm(metrics, ln, size_cap) for ln in raw)
+    ink_sum_cap = sum(ink_height_mm(metrics, ln or "X", size_cap) for ln in raw)
     free_h = area_h - gap0 * (n - 1)
     if free_h <= 0:
         # 光行距就把可用高吃光了：任何字号都放不下，必须走「压行距」那一步。
@@ -559,7 +576,7 @@ def fit_box(
             # 阶段 4：字号到下限仍超，压行距（字号不动）
             size = size_floor
             widths, ys, span = _measure_lines(metrics, raw, size, gap0, weight)
-            ink_sum_floor = sum(ink_height_mm(metrics, ln, size) for ln in raw)
+            ink_sum_floor = sum(ink_height_mm(metrics, ln or "X", size) for ln in raw)
             gap_h = (area_h - ink_sum_floor) / (n - 1) if n > 1 else float("inf")
             if gap_h >= min_gap - 1e-9:
                 gap_eff = max(min_gap, min(gap0, gap_h))
