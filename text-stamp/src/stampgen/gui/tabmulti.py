@@ -101,14 +101,14 @@ class MultiPanel(ttk.Frame):
         ent_h.grid(row=0, column=4, sticky="w")
         ttk.Label(defaults, text="mm").grid(row=0, column=5, sticky="w", padx=(2, 0))
 
-        ttk.Label(defaults, text="行距").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(6, 0))
+        ttk.Label(defaults, text="行距").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(4, 0))
         ent_gap = widgets.make_entry(defaults, self.var_gap, 8, self._on_defaults_changed)
-        ent_gap.grid(row=1, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(defaults, text="mm").grid(row=1, column=2, sticky="w", padx=(2, 12), pady=(6, 0))
-        ttk.Label(defaults, text="字号上限").grid(row=1, column=3, sticky="e", padx=(0, 6), pady=(6, 0))
+        ent_gap.grid(row=1, column=1, sticky="w", pady=(4, 0))
+        ttk.Label(defaults, text="mm").grid(row=1, column=2, sticky="w", padx=(2, 12), pady=(4, 0))
+        ttk.Label(defaults, text="字号上限").grid(row=1, column=3, sticky="e", padx=(0, 6), pady=(4, 0))
         ent_cap = widgets.make_entry(defaults, self.var_size_cap, 8, self._on_defaults_changed)
-        ent_cap.grid(row=1, column=4, sticky="w", pady=(6, 0))
-        ttk.Label(defaults, text="mm").grid(row=1, column=5, sticky="w", padx=(2, 0), pady=(6, 0))
+        ent_cap.grid(row=1, column=4, sticky="w", pady=(4, 0))
+        ttk.Label(defaults, text="mm").grid(row=1, column=5, sticky="w", padx=(2, 0), pady=(4, 0))
 
         btns = ttk.Frame(left)
         btns.grid(row=3, column=0, sticky="we", pady=(8, 0))
@@ -276,9 +276,14 @@ class MultiPanel(ttk.Frame):
 
     # ---------------- 卡片构件 ----------------
 
+    @staticmethod
+    def _text_rows(lines: list[str]) -> int:
+        """文案框按行数给高度：两行文案不必占五行，卡片才不显空。"""
+        return max(2, min(6, len(lines)))
+
     def _build_card_widget(self, entry: dict) -> None:
-        frame = ttk.LabelFrame(self.cards_inner, padding=(8, 6))
-        frame.pack(fill="x", pady=(0, 8))
+        frame = ttk.LabelFrame(self.cards_inner, padding=(8, 4))
+        frame.pack(fill="x", pady=(0, 6))
         entry["frame"] = frame
 
         head = ttk.Frame(frame)
@@ -292,14 +297,20 @@ class MultiPanel(ttk.Frame):
         ttk.Button(head, text="删除", width=6, command=lambda e=entry: self._delete(e)).pack(side="right")
 
         body = ttk.Frame(frame)
-        body.pack(fill="x", pady=(6, 0))
+        body.pack(fill="x", pady=(4, 0))
         body.columnconfigure(0, weight=1)
         # 1/2 列给最小宽度：文案框吃剩余宽度，三栏在每张卡之间对齐
         body.columnconfigure(1, weight=0, minsize=270)
         body.columnconfigure(2, weight=0, minsize=118)
 
         text = tk.Text(
-            body, height=5, width=26, wrap="word", relief="solid", borderwidth=1, undo=True
+            body,
+            height=self._text_rows(entry["spec"].lines),
+            width=26,
+            wrap="word",
+            relief="solid",
+            borderwidth=1,
+            undo=True,
         )
         text.grid(row=0, column=0, sticky="nsew", padx=(0, 12))
         text.insert("1.0", "\n".join(entry["spec"].lines))
@@ -317,33 +328,30 @@ class MultiPanel(ttk.Frame):
         ttk.Label(param, text="可用高").grid(row=0, column=2, sticky="e", padx=(10, 6))
         entry["lbl_area_h"] = ttk.Label(param, text="")
         entry["lbl_area_h"].grid(row=0, column=3, sticky="w")
-        ttk.Label(param, text="行距").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(6, 0))
+        ttk.Label(param, text="行距").grid(row=1, column=0, sticky="e", padx=(0, 6), pady=(4, 0))
         entry["lbl_gap"] = ttk.Label(param, text="")
-        entry["lbl_gap"].grid(row=1, column=1, sticky="w", pady=(6, 0))
-        ttk.Label(param, text="字号").grid(row=1, column=2, sticky="e", padx=(10, 6), pady=(6, 0))
+        entry["lbl_gap"].grid(row=1, column=1, sticky="w", pady=(4, 0))
+        ttk.Label(param, text="字号").grid(row=1, column=2, sticky="e", padx=(10, 6), pady=(4, 0))
         entry["lbl_size"] = ttk.Label(param, text="", background="#f0f0ee")
-        entry["lbl_size"].grid(row=1, column=3, sticky="w", pady=(6, 0))
+        entry["lbl_size"].grid(row=1, column=3, sticky="w", pady=(4, 0))
         entry["lbl_summary"] = ttk.Label(
-            param, text="", foreground=widgets.COLOR_MUTED, wraplength=220, justify="left"
+            param, text="", foreground=widgets.COLOR_MUTED, wraplength=258, justify="left"
         )
-        entry["lbl_summary"].grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        entry["lbl_summary"].grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
 
         preview_col = ttk.Frame(body)
-        preview_col.grid(row=0, column=2, sticky="ne")
-        # 用 Canvas 而不是 Label：tk.Label 的 width/height 是字符/行单位，
+        preview_col.grid(row=0, column=2, sticky="ne")        # 用 Canvas 而不是 Label：tk.Label 的 width/height 是字符/行单位，
         # 给 102 会把这块撑到八百多像素宽，把预览图挤出可视区
         entry["preview"] = tk.Canvas(
             preview_col,
-            width=102,
-            height=102,
+            width=78,
+            height=78,
             background=widgets.COLOR_PREVIEW_BG,
             highlightthickness=1,
             highlightbackground=widgets.COLOR_PREVIEW_BORDER,
         )
         entry["preview"].pack()
-        entry["preview_item"] = entry["preview"].create_image(51, 51, anchor="center")
-        entry["lbl_base"] = ttk.Label(preview_col, text="", foreground=widgets.COLOR_MUTED)
-        entry["lbl_base"].pack(pady=(4, 0))
+        entry["preview_item"] = entry["preview"].create_image(39, 39, anchor="center")
 
     # ---------------- 求解与预览 ----------------
 
@@ -361,6 +369,7 @@ class MultiPanel(ttk.Frame):
         entry["spec"].lines = lines
         entry["spec"].text = "\n".join(lines)
         entry["dirty"] = True
+        entry["text"].configure(height=self._text_rows(lines))
         self._solve_entry(entry)
         self._refresh_summary()
 
@@ -370,7 +379,7 @@ class MultiPanel(ttk.Frame):
         if face is None:
             entry["fit"] = None
             entry["preview"].configure(image="", text="（没有可用字体）")
-            entry["lbl_base"].configure(text="")
+            entry["lbl_summary"].configure(text="字体不可用")
             return
         fm = app.library.metrics(face)
         fit = block.solve_card(
@@ -412,25 +421,26 @@ class MultiPanel(ttk.Frame):
         shown = [ln for ln in fit.lines if ln.strip()]
         n = len(shown)
         if fit.status == "size_shrunk":
-            summary = f"{n} 行 · {fit.size_cap_mm:.2f}→{fit.font_size_mm:.2f}（放不下，已缩字）"
+            summary = f"{n} 行 · {fit.size_cap_mm:.2f}→{fit.font_size_mm:.2f}（放不下）"
         elif fit.status == "gap_compressed":
-            summary = f"{n} 行 · 行距压到 {fit.line_gap_mm:.2f}mm"
+            summary = f"{n} 行 · 行距→{fit.line_gap_mm:.2f}"
         elif fit.status == "overflow":
             over = max(fit.overflow_w_mm, fit.overflow_h_mm)
-            summary = f"{n} 行 · 超出 {over:.2f}mm"
+            summary = f"{n} 行 · 超 {over:.2f}"
         elif fit.status == "empty":
             summary = "文案为空"
         else:
-            summary = f"{n} 行 · 字面 {fit.width_mm:.1f} × {fit.height_mm:.1f}mm"
-        entry["lbl_summary"].configure(text=summary)
+            summary = f"{n} 行 · 字面 {fit.width_mm:.1f}×{fit.height_mm:.1f}"
 
         base_w, base_h = fit.base_size_mm
-        entry["lbl_base"].configure(text=f"底座 {base_w:.2f} × {base_h:.2f}")
-
+        # 底座尺寸并进摘要行：预览下面不再单独占一行，卡片能矮一截
+        entry["lbl_summary"].configure(
+            text=f"{summary} · 底座 {base_w:.0f}×{base_h:.0f}"
+        )
         face = self.app._current_face()
         if face is None:
             return
-        px = 102 / max(base_w, base_h)
+        px = 74 / max(base_w, base_h)
         try:
             image = preview.card_image(
                 face,
@@ -450,7 +460,7 @@ class MultiPanel(ttk.Frame):
         except Exception:
             entry["preview"].itemconfigure(entry["preview_item"], state="hidden")
             entry["preview"].create_text(
-                51, 51, text="预览不可用", fill=widgets.COLOR_MUTED, tags=("err",)
+                39, 39, text="预览不可用", fill=widgets.COLOR_MUTED, tags=("err",)
             )
 
     def _refresh_all(self) -> None:
