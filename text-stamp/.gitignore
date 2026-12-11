@@ -46,3 +46,6 @@ desktop.ini
 
 # --- 一次性备份（文档治理前，确认后可删） ---
 backup_docs_*/
+
+# --- 重构前的整包 zip 打点（体积大，只留本地；bundle 仍入库） ---
+_history/*.zip
