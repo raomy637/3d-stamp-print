@@ -1,38 +1,35 @@
-"""多行批次：卡片 → 可用区求解 → 渲染 → 逐件落盘 + INDEX。
+"""多行批次：卡片 → 可用区求解 → 渲染 → 逐件落盘（平铺 STL）。
 
 与单行批次（:mod:`stampgen.batch`）共用同一套 OpenSCAD/模板/字体/实测复核，
-差别只在「约束来自可用区、底座外形固定」：
+差别只在「约束来自可用区」：
 
 * 单行：底座长度随名字宽度伸缩，底座宽度按墨迹高逐名加宽
-* 多行：底座外形 = 可用区 + 2 × 留白，**不随文案变化**；
+* 多行：可用区（默认 40×40）只当**上限**；底座外形 = 字面 + 2 × 留白，
   文案放不进可用区就缩字号、压行距，最后才报超限
 
-产物结构（设计文档 §8）::
+产物结构（一个批次目录，只有 STL）::
 
     <输出目录>/<时间戳>/
-        INDEX.md                 总表（人看）
-        preview_all.png          总览图（人看）
-        json/manifest.json       机器可读
-        001_amber/
-            amber.stl
-            preview.png
-            report.json
+        amber.stl
+        the fork family.stl
+        The Hanson family-2.stl     # 同批重名加 -2 / -3
+
+超限 / 失败件不产文件，只写进控制台与 GUI 日志。
 """
 
 from __future__ import annotations
 
-import json
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Sequence
 
 from .. import openscad, paths
 from ..config import AppConfig
-from ..fonts import FontFace, FontLibrary
+from ..fonts import FontLibrary
 from .block import CardSpec, solve_card
 from .naming import file_stem
 from .render import RenderParams
@@ -81,8 +78,9 @@ class CardResult:
     predicted_height_mm: float = 0.0
     measured_width_mm: float | None = None
     measured_height_mm: float | None = None
-    folder: str = ""
     file_name: str = ""
+    """落盘文件名（批次目录内平铺）；超限/失败件为空。"""
+
     lines: list[str] = field(default_factory=list)
 
 
@@ -142,7 +140,7 @@ def _params_for(
     curve: tuple[float, float],
     name: str,
 ) -> RenderParams:
-    """把可用区求解结果翻成模板参数：底座外形固定 = 可用区 + 2 × 留白。"""
+    """把可用区求解结果翻成模板参数：底座外形 = 字面 + 2 × 留白。"""
     base_len, base_width = fit.base_size_mm
     # 件内空行（解析层的 ||）只用于排版留白，不能当 text("") 喂给 OpenSCAD；
     # line_y 是逐行算好的，成对过滤后位置仍然正确
@@ -182,7 +180,7 @@ def run_multi(
     log: LogFn | None = None,
     cancel: threading.Event | None = None,
 ) -> MultiReport:
-    """把一批卡片渲染成 STL，并写 INDEX / manifest / 预览图。"""
+    """把一批卡片渲染成 STL，平铺落进 ``output_dir``（不产别的文件）。"""
     from ..batch import resolve_workers
 
     progress = progress or _noop
@@ -279,11 +277,8 @@ def run_multi(
             say(f"[跳过] {name}：{result.message}")
             return result
 
-        folder = output_dir / folder_name
-        folder.mkdir(parents=True, exist_ok=True)
-        out_path = folder / f"{folder_name}.stl"
+        out_path = output_dir / f"{folder_name}.stl"
         params = _params_for(cfg, face, fit, curve, name)
-        result.folder = folder_name
         result.file_name = out_path.name
 
         try:
@@ -318,12 +313,14 @@ def run_multi(
                         result.measured_width_mm = round(extent.width, 3)
                         result.measured_height_mm = round(extent.depth, 3)
                         result.font_size_mm = params.letter_size
+                        # 缩了字号字面就小了，底座跟着收（底座 = 字面 + 2×留白）
+                        result.base_len_mm, result.base_width_mm = shrunk.base_size_mm
+                        result.predicted_width_mm = shrunk.width_mm
+                        result.predicted_height_mm = shrunk.height_mm
                         result.label = "已校正"
                         result.message = (
                             f"实测超出可用区，已把字号缩到 {params.letter_size:.2f}mm"
                         )
-            _write_card_report(folder, face, params, result)
-            _write_card_preview(folder, face, fit, margin)
             tick(name, "完成")
             say(
                 f"[生成] ({index}/{len(cards)}) {name} 字号 {result.font_size_mm:.2f} "
@@ -377,9 +374,6 @@ def run_multi(
             report.failed += 1
 
     report.elapsed = time.time() - started
-    _write_index(report, cfg)
-    _write_preview_all(report)
-    _write_manifest(report, cfg, face)
     return report
 
 
@@ -402,118 +396,3 @@ def _shrink(fm, fit, new_size: float):
     )
 
 
-def _write_card_report(folder: Path, face: FontFace, params: RenderParams, result: CardResult) -> None:
-    payload = {
-        "name": result.name,
-        "status": result.status,
-        "label": result.label,
-        "message": result.message,
-        "font": {"family": face.family, "style": face.style, "file": face.path.name},
-        "params": asdict(params),
-        "result": asdict(result),
-    }
-    path = folder / "report.json"
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-
-
-def _write_card_preview(folder: Path, face: FontFace, fit, margin: float) -> None:
-    """逐件预览图；preview 模块不可用时只记一笔，不阻塞出件。"""
-    try:
-        from .preview import save_card_preview
-    except Exception:  # pragma: no cover - 预览是可选的
-        return
-    try:
-        save_card_preview(
-            folder / "preview.png",
-            face,
-            fit.lines,
-            fit.line_y,
-            fit.font_size_mm,
-            fit.base_size_mm[0],
-            fit.base_size_mm[1],
-            margin_mm=margin,
-            px_per_mm=12.0,
-        )
-    except Exception as exc:  # pragma: no cover
-        (folder / "preview.error.txt").write_text(str(exc), encoding="utf-8")
-
-
-def _write_index(report: MultiReport, cfg: AppConfig) -> Path:
-    """人看的总表。"""
-    rows = [
-        "# 多行印章批次",
-        "",
-        f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- 字体：{report.font_label}",
-        f"- 可用区：{cfg.multi.area_w_mm:g} × {cfg.multi.area_h_mm:g}mm"
-        f"（底座外形 = 可用区 + 2 × {cfg.geometry.margin_mm:g}mm）",
-        f"- 结果：{report.summary().splitlines()[0]}",
-        "",
-        "| # | 件名 | 状态 | 字号 | 行距 | 行数 | 底座 长×宽 | 实测 宽×高 | 文件 |",
-        "|---|---|---|---|---|---|---|---|---|",
-    ]
-    for r in report.results:
-        measured = (
-            f"{r.measured_width_mm:.2f} × {r.measured_height_mm:.2f}"
-            if r.measured_width_mm is not None
-            else "-"
-        )
-        blanks = sum(1 for ln in r.lines if not ln.strip())
-        count = f"{r.line_count}" + (f"（含{blanks}空行）" if blanks else "")
-        rows.append(
-            f"| {r.index} | {r.name.replace('|', ' ')} | {r.label or '-'} "
-            f"| {r.font_size_mm:.2f} | {r.line_gap_mm:.2f} | {count} "
-            f"| {r.base_len_mm:.2f} × {r.base_width_mm:.2f} | {measured} "
-            f"| {r.file_name or '-'} |"
-        )
-    notes = [f"- {r.index} {r.name}：{r.message}" for r in report.results if r.message]
-    if notes:
-        rows.extend(["", "## 说明", ""] + notes)
-    path = report.output_dir / "INDEX.md"
-    path.write_text("\n".join(rows) + "\n", encoding="utf-8")
-    return path
-
-
-def _write_preview_all(report: MultiReport) -> None:
-    """整批总览图；缺 Pillow 或缺 preview 模块时跳过（预览不该阻塞出件）。"""
-    try:
-        from PIL import Image
-
-        from .preview import contact_sheet
-    except Exception:  # pragma: no cover
-        return
-    images = []
-    for r in report.results:
-        if not r.folder:
-            continue
-        png = report.output_dir / r.folder / "preview.png"
-        if png.is_file():
-            images.append((r.name, Image.open(png).convert("RGB")))
-    if not images:
-        return
-    try:
-        contact_sheet(images).save(report.output_dir / "preview_all.png")
-    except Exception as exc:  # pragma: no cover
-        (report.output_dir / "preview_all.error.txt").write_text(str(exc), encoding="utf-8")
-
-
-def _write_manifest(report: MultiReport, cfg: AppConfig, face: FontFace) -> Path:
-    payload = {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "mode": "multi",
-        "font": {"family": face.family, "style": face.style, "file": face.path.name},
-        "multi": asdict(cfg.multi),
-        "geometry": asdict(cfg.geometry),
-        "summary": {
-            "total": report.total,
-            "generated": report.generated,
-            "skipped": report.skipped,
-            "failed": report.failed,
-            "elapsed_sec": round(report.elapsed, 2),
-        },
-        "items": [asdict(r) for r in report.results],
-    }
-    path = report.output_dir / "json" / "manifest.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path

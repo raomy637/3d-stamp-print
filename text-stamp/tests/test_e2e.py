@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 
@@ -56,7 +55,8 @@ def test_single_stamp_matches_predicted_base_len(
     assert extent.y_center == pytest.approx(0.0, abs=0.15)
 
 
-def test_batch_generates_and_writes_manifest(tmp_path, cfg, library, openscad_exe):
+def test_batch_writes_only_stls(tmp_path, cfg, library, openscad_exe):
+    """单行批次目录里只有 STL：不产 manifest / json 子目录。"""
     names = ["BELLA", "AVA"]
     report = batch.run_batch(cfg, names, tmp_path / "out", library=library)
 
@@ -64,17 +64,14 @@ def test_batch_generates_and_writes_manifest(tmp_path, cfg, library, openscad_ex
     assert report.failed == 0
     for name in names:
         assert (tmp_path / "out" / f"{name}.stl").is_file()
-    manifest = tmp_path / "out" / "json" / "manifest.json"
-    assert manifest.is_file()
-    # 模型文件必须在批次目录顶层，json 收在 json/ 里
-    assert not (tmp_path / "out" / "manifest.json").exists()
+    produced = sorted(p.relative_to(tmp_path / "out").as_posix() for p in (tmp_path / "out").rglob("*"))
+    assert produced == ["AVA.stl", "BELLA.stl"]
+    assert not (tmp_path / "out" / "json").exists()
 
-    payload = json.loads(manifest.read_text(encoding="utf-8"))
-    assert payload["summary"]["generated"] == 2
-    # manifest 里记录的必须是压缩后的字号/间距
-    items = {i["name"]: i for i in payload["items"]}
-    assert items["BELLA"]["size_mm"] == pytest.approx(cfg.spec.font_size_mm, abs=1e-3)
-    assert items["BELLA"]["spacing"] == pytest.approx(cfg.spec.letter_spacing, abs=1e-3)
+    items = {r.name: r for r in report.results}
+    # 记录必须是压缩后的字号/间距
+    assert items["BELLA"].size_mm == pytest.approx(cfg.spec.font_size_mm, abs=1e-3)
+    assert items["BELLA"].spacing == pytest.approx(cfg.spec.letter_spacing, abs=1e-3)
 
 
 def test_batch_short_name_gets_shorter_base(tmp_path, cfg, library):
