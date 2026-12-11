@@ -418,19 +418,21 @@ class MultiPanel(ttk.Frame):
         entry["lbl_gap"].configure(text=f"{fit.line_gap_mm:g}")
         entry["lbl_size"].configure(text=f"{fit.font_size_mm:.2f}")
 
-        shown = [ln for ln in fit.lines if ln.strip()]
-        n = len(shown)
+        # 行数按求解结果数（含件内空行），空行单独标出来，免得以为漏排了一行
+        n = len(fit.lines)
+        blanks = sum(1 for ln in fit.lines if not ln.strip())
+        head = f"{n} 行" + (f"（含 {blanks} 空行）" if blanks else "")
         if fit.status == "size_shrunk":
-            summary = f"{n} 行 · {fit.size_cap_mm:.2f}→{fit.font_size_mm:.2f}（放不下）"
+            summary = f"{head} · {fit.size_cap_mm:.2f}→{fit.font_size_mm:.2f}（放不下）"
         elif fit.status == "gap_compressed":
-            summary = f"{n} 行 · 行距→{fit.line_gap_mm:.2f}"
+            summary = f"{head} · 行距→{fit.line_gap_mm:.2f}"
         elif fit.status == "overflow":
             over = max(fit.overflow_w_mm, fit.overflow_h_mm)
-            summary = f"{n} 行 · 超 {over:.2f}"
+            summary = f"{head} · 超 {over:.2f}"
         elif fit.status == "empty":
             summary = "文案为空"
         else:
-            summary = f"{n} 行 · 字面 {fit.width_mm:.1f}×{fit.height_mm:.1f}"
+            summary = f"{head} · 字面 {fit.width_mm:.1f}×{fit.height_mm:.1f}"
 
         base_w, base_h = fit.base_size_mm
         # 底座尺寸并进摘要行：预览下面不再单独占一行，卡片能矮一截

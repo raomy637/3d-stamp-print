@@ -144,6 +144,11 @@ def _params_for(
 ) -> RenderParams:
     """把可用区求解结果翻成模板参数：底座外形固定 = 可用区 + 2 × 留白。"""
     base_len, base_width = fit.base_size_mm
+    # 件内空行（解析层的 ||）只用于排版留白，不能当 text("") 喂给 OpenSCAD；
+    # line_y 是逐行算好的，成对过滤后位置仍然正确
+    pairs = [(ln, y) for ln, y in zip(fit.lines, fit.line_y) if ln.strip()]
+    lines = [ln for ln, _ in pairs] or [""]
+    line_y = [y for _, y in pairs] or [0.0]
     return RenderParams(
         name=name,
         base_len=round(base_len, 3),
@@ -162,8 +167,8 @@ def _params_for(
         letter_x=[],
         curve_fa=round(curve[0], 3),
         curve_fs=round(curve[1], 3),
-        lines=list(fit.lines),
-        line_y=list(fit.line_y),
+        lines=lines,
+        line_y=line_y,
         line_letter_x=[],
     )
 
@@ -451,9 +456,11 @@ def _write_index(report: MultiReport, cfg: AppConfig) -> Path:
             if r.measured_width_mm is not None
             else "-"
         )
+        blanks = sum(1 for ln in r.lines if not ln.strip())
+        count = f"{r.line_count}" + (f"（含{blanks}空行）" if blanks else "")
         rows.append(
             f"| {r.index} | {r.name.replace('|', ' ')} | {r.label or '-'} "
-            f"| {r.font_size_mm:.2f} | {r.line_gap_mm:.2f} | {r.line_count} "
+            f"| {r.font_size_mm:.2f} | {r.line_gap_mm:.2f} | {count} "
             f"| {r.base_len_mm:.2f} × {r.base_width_mm:.2f} | {measured} "
             f"| {r.file_name or '-'} |"
         )

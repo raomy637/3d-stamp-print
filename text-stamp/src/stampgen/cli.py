@@ -8,6 +8,8 @@ from pathlib import Path
 
 from . import __version__, batch, console, metrics, openscad, validate
 from .config import CASE_LABELS, CASE_MODES, AppConfig, load_config, save_config
+from .core import batch as core_batch
+from .core import block
 from .fonts import FontLibrary
 
 
@@ -58,6 +60,16 @@ def _apply_overrides(cfg: AppConfig, args: argparse.Namespace) -> AppConfig:
         cfg.spec.wrap = False
     if getattr(args, "wrap", False):
         cfg.spec.wrap = True
+    if getattr(args, "area_w", None) is not None:
+        cfg.multi.area_w_mm = args.area_w
+    if getattr(args, "area_h", None) is not None:
+        cfg.multi.area_h_mm = args.area_h
+    if getattr(args, "gap", None) is not None:
+        cfg.multi.line_gap_mm = args.gap
+    if getattr(args, "size_cap", None) is not None:
+        cfg.multi.size_cap_mm = args.size_cap
+    if getattr(args, "size_floor", None) is not None:
+        cfg.multi.size_floor_mm = args.size_floor
     if getattr(args, "save", False):
         # 显式要求才落盘：命令行常被脚本反复调用，不该悄悄改掉用户的默认配置
         save_config(cfg)
@@ -213,6 +225,93 @@ def cmd_batch(args: argparse.Namespace) -> int:
     return 0 if report.failed == 0 else 1
 
 
+def cmd_multi(args: argparse.Namespace) -> int:
+    """多行印章：一份文案里空行分件，每件自动排多行并求解字号。"""
+    cfg = _apply_overrides(load_config(), args)
+    cards_path = Path(args.cards)
+    if not cards_path.is_file():
+        print(f"找不到文案文件：{cards_path}")
+        return 2
+    raw = cards_path.read_text(encoding="utf-8")
+    spec = cfg.multi
+    cards = block.parse_cards(
+        raw,
+        area_w_mm=spec.area_w_mm,
+        area_h_mm=spec.area_h_mm,
+        line_gap_mm=spec.line_gap_mm,
+    )
+    if not cards:
+        print("文案文件里没有有效内容")
+        return 2
+
+    # 超出单批上限的件不参与生成（截断到 12 行的件仍要出，只是行了提示）
+    over = [c for c in cards if "超出上限" not in " ".join(c.notes)]
+    if len(over) != len(cards):
+        print(f"[提示] 单批最多 {block.MAX_CARDS_PER_BATCH} 件，只处理前 {len(over)} 件")
+
+    output_dir = Path(args.outdir) if args.outdir else core_batch.multi_batch_dir(cfg)
+    lib = FontLibrary(args.fonts_dir)
+
+    try:
+        report = core_batch.run_multi(
+            cfg,
+            over,
+            output_dir,
+            library=lib,
+            log=lambda m: print(m, flush=True),
+            progress=lambda i, n, name, st: print(f"  [{i}/{n}] {name} {st}", flush=True),
+        )
+    except Exception as exc:
+        print(f"批次失败：{exc}")
+        return 2
+
+    print()
+    header = (
+        console.pad("#", 4, "right")
+        + " "
+        + console.pad("名字", 20)
+        + console.pad("状态", 10)
+        + console.pad("字号", 7, "right")
+        + " "
+        + console.pad("行距", 6, "right")
+        + " "
+        + console.pad("行数", 6, "right")
+        + " "
+        + console.pad("底座 mm", 17, "right")
+        + "  实测宽×高 mm"
+    )
+    print(header)
+    print("-" * 98)
+    for r in report.results:
+        measured = (
+            f"{r.measured_width_mm:6.2f}×{r.measured_height_mm:6.2f}"
+            if r.measured_width_mm is not None and r.measured_height_mm is not None
+            else "     —"
+        )
+        print(
+            console.pad(str(r.index), 4, "right")
+            + " "
+            + console.pad(console.truncate(r.name, 20), 20)
+            + console.pad(r.label or r.status, 10)
+            + console.pad(f"{r.font_size_mm:.2f}", 7, "right")
+            + " "
+            + console.pad(f"{r.line_gap_mm:.2f}", 6, "right")
+            + " "
+            + console.pad(str(r.line_count), 6, "right")
+            + " "
+            + console.pad(f"{r.base_width_mm:.2f}×{r.base_len_mm:.2f}", 17, "right")
+            + "  "
+            + measured
+        )
+        if r.message:
+            print("     └ " + r.message)
+        if r.lines:
+            print("     └ " + " ／ ".join(r.lines))
+
+    print("\n" + report.summary())
+    return 0 if report.failed == 0 else 1
+
+
 def cmd_gui(args: argparse.Namespace) -> int:
     from .gui.app import run
 
@@ -326,6 +425,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="直接指定输出目录（不再加时间戳子目录）；默认是 <out>/output_stl<日期>/<时间戳>/",
     )
     p_batch.set_defaults(func=cmd_batch)
+
+    p_multi = sub.add_parser("multi", help="多行印章：空行分件，每件自动排多行")
+    add_common(p_multi)
+    p_multi.add_argument("--cards", required=True, help="多行文案 txt（空行分件、|| 为件内空行）")
+    p_multi.add_argument(
+        "--outdir",
+        default=None,
+        help="直接指定输出目录；默认是配置里的多行输出根目录 + 时间戳批次号",
+    )
+    p_multi.add_argument("--area-w", type=float, default=None, help="每件可用区宽（毫米）")
+    p_multi.add_argument("--area-h", type=float, default=None, help="每件可用区高（毫米）")
+    p_multi.add_argument("--gap", type=float, default=None, help="相邻两行净空（毫米）")
+    p_multi.add_argument("--size-cap", type=float, default=None, help="字号上限（毫米）")
+    p_multi.add_argument("--size-floor", type=float, default=None, help="字号下限（毫米）")
+    p_multi.set_defaults(func=cmd_multi)
 
     p_gui = sub.add_parser("gui", help="打开图形界面（默认）")
     p_gui.set_defaults(func=cmd_gui)

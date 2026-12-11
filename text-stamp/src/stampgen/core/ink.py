@@ -177,6 +177,9 @@ def letter_positions(
 
 def _ink_box(metrics: FaceMetrics, text: str, size_mm: float, weight_mm: float) -> tuple[float, float]:
     """该行墨迹在**基线坐标系**里的 (下沿, 上沿)，单位毫米（含加粗外扩）。"""
+    if not text:
+        # 件内空行（多行印章里 || 产生的）：不占墨高，只吃一个行距净空
+        return 0.0, 0.0
     boxes = [metrics.v_bboxes[ord(ch)] for ch in text if ord(ch) in metrics.v_bboxes]
     if not boxes or not metrics.upem:
         return 0.0, ink_height_mm(metrics, text, size_mm) + 2 * weight_mm
