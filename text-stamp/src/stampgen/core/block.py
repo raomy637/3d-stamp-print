@@ -268,7 +268,6 @@ def fit_block(
 from dataclasses import dataclass, field  # noqa: E402
 
 from ..fonts import FontLibrary  # noqa: E402
-from .geometry import Geometry  # noqa: E402
 from .ink import ink_height_mm  # noqa: E402
 
 MAX_CARDS_PER_BATCH = 50
@@ -413,12 +412,15 @@ class BoxFit:
 
     @property
     def base_size_mm(self) -> tuple[float, float]:
-        """底座外形 = 可用区 + 四边留白（:class:`Geometry`）。"""
-        return Geometry(
-            area_w_mm=self.area_w_mm,
-            area_h_mm=self.area_h_mm,
-            margin_mm=self.margin_mm,
-        ).base_size_mm()
+        """底座外形 (长, 宽) = 字面（墨迹包围盒）+ 2 × 留白。
+
+        可用区只是**上限**：字号按可用区求解，但底座只按实际字面给料，
+        文案短就出小章，不再一律 47×47（见 docs/plans/… §5 方案 A）。
+        """
+        return (
+            round(self.width_mm + 2.0 * self.margin_mm, 3),
+            round(self.height_mm + 2.0 * self.margin_mm, 3),
+        )
 
 
 def _default_metrics() -> FaceMetrics | None:

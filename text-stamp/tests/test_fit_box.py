@@ -150,9 +150,14 @@ def test_empty_input_status(fm):
     assert r.line_y == []
 
 
-def test_base_size_adds_margin(fm):
+def test_base_size_is_ink_plus_margin(fm):
+    """方案 A：底座只按字面给料，可用区降到上限（AMBER 6mm 远不到 40×40）。"""
     r = fit_box(["AMBER"], 40, 40, 2.5, metrics=fm)
-    assert r.base_size_mm == (47.0, 47.0)
+    assert r.font_size_mm == pytest.approx(6.0)
+    assert r.base_size_mm == pytest.approx(
+        (r.width_mm + 7.0, r.height_mm + 7.0), abs=0.001
+    )
+    assert r.base_size_mm[0] < 47.0
 
 
 def test_solve_card_is_ui_entry(fm):
@@ -165,11 +170,14 @@ def test_solve_card_is_ui_entry(fm):
     )
     fit = solve_card(card, fm, margin_mm=3.5)
     assert fit.lines == ["THE QUICK", "BROWN FOX"]
-    assert fit.base_size_mm == (47.0, 47.0)
+    assert fit.base_size_mm == pytest.approx(
+        (fit.width_mm + 7.0, fit.height_mm + 7.0), abs=0.001
+    )
     # 与直接调 fit_box 结果一致
     direct = fit_box(card.lines, card.area_w_mm, card.area_h_mm, card.line_gap_mm, metrics=fm)
     assert fit.font_size_mm == pytest.approx(direct.font_size_mm)
     assert fit.line_gap_mm == pytest.approx(direct.line_gap_mm)
+    assert fit.base_size_mm == direct.base_size_mm
 
 
 def test_gap_alone_eats_area_still_tries_compressing(fm):

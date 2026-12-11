@@ -1,4 +1,4 @@
-"""印章几何口径：底座外形与总高。"""
+"""印章几何口径：可用区上限外形与总高（成品底座 = 字面 + 2×留白，见 block.BoxFit）。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from stampgen.core.geometry import AREA_MAX_MM, AREA_MIN_MM, Geometry
 
 
 def test_base_outer_size_adds_margin_both_sides():
+    """可用区外形只是上限：40×40 可用区 + 留白 = 47×47 的上限框。"""
     g = Geometry(area_w_mm=40, area_h_mm=40, margin_mm=3.5)
     assert g.base_size_mm() == (47.0, 47.0)
 
