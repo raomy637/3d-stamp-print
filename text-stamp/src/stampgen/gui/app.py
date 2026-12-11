@@ -181,9 +181,9 @@ class StampApp:
         shared = ttk.Frame(outer)
         shared.grid(row=1, column=0, sticky="we", pady=(8, 0))
         shared.columnconfigure(0, weight=1)
-        shared.columnconfigure(1, weight=0, minsize=520)
+        # 字体一段、配置一段，上下排列：预览条和长路径都需要整行宽度
         self._build_font(shared).grid(row=0, column=0, sticky="nsew")
-        self._build_config(shared).grid(row=0, column=1, sticky="nsew", padx=(10, 0))
+        self._build_config(shared).grid(row=1, column=0, sticky="we", pady=(6, 0))
 
         self.hint_frame = ttk.Frame(outer)
         self.hint_frame.grid(row=2, column=0, sticky="we", pady=(6, 0))
@@ -208,20 +208,20 @@ class StampApp:
     def _build_geometry(self, parent: ttk.Frame) -> ttk.Widget:
         box = ttk.LabelFrame(parent, text=" 印章几何 ", padding=(10, 6))
         pairs = [
-            ("底座宽度 mm", self.var_base_w, "base_width_mm"),
-            ("底座高度 mm", self.var_base_h, "base_height_mm"),
-            ("最长不超过 mm", self.var_max_w, "max_width_mm"),
+            ("底座宽 mm", self.var_base_w, "base_width_mm"),
+            ("底座高 mm", self.var_base_h, "base_height_mm"),
+            ("最长 ≤ mm", self.var_max_w, "max_width_mm"),
             ("左右留白 mm", self.var_margin, "margin_mm"),
-            ("字体高度 mm", self.var_letter_h, "letter_height_mm"),
+            ("字高 mm", self.var_letter_h, "letter_height_mm"),
             ("行距 mm", self.var_line_gap, "line_gap_mm"),
             ("最多几行", self.var_max_lines, "max_lines"),
         ]
         col = 0
         for i, (label, var, field) in enumerate(pairs):
             ttk.Label(box, text=label).grid(
-                row=0, column=col, sticky="e", padx=(0 if i == 0 else 16, 6), pady=2
+                row=0, column=col, sticky="e", padx=(0 if i == 0 else 12, 4), pady=2
             )
-            ent = widgets.make_entry(box, var, on_change=self._schedule_preview)
+            ent = widgets.make_entry(box, var, 7, on_change=self._schedule_preview)
             ent.grid(row=0, column=col + 1, sticky="w", pady=2)
             self._spec_widgets[field] = ent
             col += 2
@@ -307,25 +307,40 @@ class StampApp:
 
     def _build_config(self, parent: ttk.Frame) -> ttk.Widget:
         left = ttk.LabelFrame(parent, text=" 配置（自动探测） ", padding=(10, 6))
-        left.columnconfigure(1, weight=1)
 
-        rows = [
-            ("OpenSCAD", self.var_openscad, self._pick_openscad),
-            ("模板 scad", self.var_template, self._pick_template),
-            ("输出目录", self.var_outroot, self._pick_outroot),
-        ]
-        for i, (label, var, command) in enumerate(rows):
-            ttk.Label(left, text=label).grid(row=i, column=0, sticky="w", pady=3)
-            ent = ttk.Entry(left, textvariable=var)
-            ent.grid(row=i, column=1, sticky="we", pady=3, padx=(6, 6))
-            ttk.Button(left, text="选择", width=6, command=command).grid(row=i, column=2, pady=3)
-            if var is self.var_outroot:
-                # 手改路径后「实际输出」要跟着变
-                ent.bind("<FocusOut>", lambda _e: self._refresh_output_label())
-                ent.bind("<Return>", lambda _e: self._refresh_output_label())
+        # 第一行：两个路径并排（各自带「选择」），把高度压到一行
+        paths = ttk.Frame(left)
+        paths.pack(fill="x")
+        paths.columnconfigure(1, weight=1, minsize=300)
+        paths.columnconfigure(4, weight=1, minsize=300)
 
+        ttk.Label(paths, text="OpenSCAD").grid(row=0, column=0, sticky="w", pady=3)
+        ttk.Entry(paths, textvariable=self.var_openscad).grid(
+            row=0, column=1, sticky="we", padx=(6, 6), pady=3
+        )
+        ttk.Button(paths, text="选择", width=6, command=self._pick_openscad).grid(row=0, column=2, pady=3)
+
+        ttk.Label(paths, text="模板 scad").grid(row=0, column=3, sticky="w", padx=(18, 0), pady=3)
+        ttk.Entry(paths, textvariable=self.var_template).grid(
+            row=0, column=4, sticky="we", padx=(6, 6), pady=3
+        )
+        ttk.Button(paths, text="选择", width=6, command=self._pick_template).grid(row=0, column=5, pady=3)
+
+        # 第二行：输出目录整行铺开
+        out = ttk.Frame(left)
+        out.pack(fill="x", pady=(2, 0))
+        out.columnconfigure(1, weight=1)
+        ttk.Label(out, text="输出目录").grid(row=0, column=0, sticky="w", pady=3)
+        ent_out = ttk.Entry(out, textvariable=self.var_outroot)
+        ent_out.grid(row=0, column=1, sticky="we", padx=(6, 6), pady=3)
+        # 手改路径后「实际输出」要跟着变
+        ent_out.bind("<FocusOut>", lambda _e: self._refresh_output_label())
+        ent_out.bind("<Return>", lambda _e: self._refresh_output_label())
+        ttk.Button(out, text="选择", width=6, command=self._pick_outroot).grid(row=0, column=2, pady=3)
+
+        # 第三行：开关 + 并发 + 实际输出提示
         opt = ttk.Frame(left)
-        opt.grid(row=3, column=0, columnspan=3, sticky="we", pady=(6, 0))
+        opt.pack(fill="x", pady=(4, 0))
         ttk.Checkbutton(
             opt,
             text="完成后自动打开输出文件夹",
@@ -337,10 +352,9 @@ class StampApp:
         )
         spin_workers.pack(side="left")
         ttk.Label(opt, text="个（0=自动）", foreground=widgets.COLOR_MUTED).pack(side="left", padx=(6, 0))
-
         ttk.Label(
-            left, textvariable=self.var_out_hint, foreground=widgets.COLOR_MUTED, anchor="w"
-        ).grid(row=4, column=0, columnspan=3, sticky="we", pady=(6, 0))
+            opt, textvariable=self.var_out_hint, foreground=widgets.COLOR_MUTED, anchor="w"
+        ).pack(side="left", padx=(24, 0))
         return left
 
     def _build_body(self, parent: ttk.Frame) -> ttk.Widget:
