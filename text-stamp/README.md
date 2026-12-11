@@ -1,6 +1,6 @@
 # 名字印章生成器（stampgen）
 
-当前版本 **2.2.8**　|　[更新日志](CHANGELOG.md)　|　[开发入口](AGENTS.md)　|　[设计文档](docs/plans/)　|　[旧版说明](legacy/README.md)
+当前版本 **3.0.0**　|　[更新日志](CHANGELOG.md)　|　[开发入口](AGENTS.md)　|　[设计文档](docs/plans/)　|　[旧版说明](legacy/README.md)
 
 > 便携包里只有 `README.md` / `CHANGELOG.md` / `使用说明.txt` / `fonts/` 下的许可证，
 > `docs/` 和 `legacy/` 的链接只在源码仓库里有效。
