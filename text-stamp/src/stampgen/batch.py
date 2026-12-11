@@ -470,7 +470,7 @@ def _write_manifest(cfg: AppConfig, face: FontFace, report: BatchReport) -> Path
             "style": face.style,
             "file": face.path.name,
         },
-        "spec": asdict(cfg.spec),
+        "spec": cfg.spec.as_dict(),
         "verify_tolerance_mm": cfg.verify_tolerance_mm,
         "summary": {
             "total": report.total,

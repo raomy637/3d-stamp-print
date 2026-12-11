@@ -23,8 +23,9 @@ def test_save_flag_persists_max_width(tmp_path, monkeypatch):
     rc = cli.main(["fit", "--max-width", "32", "--margin", "2", "--save"])
     assert rc == 0
     data = json.loads(cfg_file.read_text(encoding="utf-8"))
-    assert data["spec"]["max_width_mm"] == 32
-    assert data["spec"]["margin_mm"] == 2
+    # v3 起配置按区存放：底座上限在 single，留白在 geometry（两 tab 共用）
+    assert data["single"]["max_width_mm"] == 32
+    assert data["geometry"]["margin_mm"] == 2
 
 
 def test_without_save_flag_nothing_written(tmp_path, monkeypatch):
