@@ -1,21 +1,20 @@
-"""批次编排：大小写转换 → 预检 → 限宽求解 → 渲染 → 实测复核 → 记录 manifest。"""
+"""批次编排：大小写转换 → 预检 → 限宽求解 → 渲染 → 实测复核 → 平铺落盘 STL。"""
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Callable, Sequence
 
 from . import console, metrics, openscad, template, validate
 from .config import CASE_LABELS, AppConfig
-from .fonts import FontFace, FontLibrary
+from .fonts import FontLibrary
 
 ProgressFn = Callable[[int, int, str, str], None]
 """进度回调：(已完成数, 总数, 名字, 状态描述)。"""
@@ -456,32 +455,5 @@ def run_batch(
         log(f"[跳过] {dup}：与前面某个名字重复（大小写不敏感）")
 
     report.elapsed = time.time() - started
-    _write_manifest(cfg, face, report)
     return report
 
-
-def _write_manifest(cfg: AppConfig, face: FontFace, report: BatchReport) -> Path:
-    # 模型文件留在批次目录顶层，json 单独收进 json/，用户翻文件夹时只看到 STL
-    path = report.output_dir / "json" / "manifest.json"
-    payload = {
-        "generated_at": datetime.now().isoformat(timespec="seconds"),
-        "font": {
-            "family": face.family,
-            "style": face.style,
-            "file": face.path.name,
-        },
-        "spec": cfg.spec.as_dict(),
-        "verify_tolerance_mm": cfg.verify_tolerance_mm,
-        "summary": {
-            "total": report.total,
-            "generated": report.generated,
-            "skipped": report.skipped,
-            "failed": report.failed,
-            "compressed": report.compressed,
-            "elapsed_sec": round(report.elapsed, 2),
-        },
-        "items": [asdict(r) for r in report.results],
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return path

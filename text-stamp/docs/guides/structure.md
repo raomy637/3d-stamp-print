@@ -13,12 +13,12 @@ PJ1/
 │   │   ├── result.py       # FitResult + 状态口径
 │   │   ├── ink.py          # 字宽/墨高模型、换行缝合
 │   │   ├── single.py       # 单行限宽求解
-│   │   ├── block.py        # 多行：卡片解析 + 可用区求解
+│   │   ├── block.py        # 多行：卡片解析 + 可用区求解（底座 = 字面 + 2×留白）
 │   │   ├── geometry.py     # 底座与可用区口径（留白、底座高、浮雕高）
 │   │   ├── naming.py       # 名字清洗、大小写、字符数预检
-│   │   ├── preview.py      # 卡片预览图 / 总览拼图（Pillow）
+│   │   ├── preview.py      # 卡片预览图（Pillow，界面缩略图）
 │   │   ├── render.py       # 渲染门面（导出 STL / 测尺寸 / 预热）
-│   │   ├── batch.py        # 单行批次 + 多行 run_multi
+│   │   ├── batch.py        # 单行批次 + 多行 run_multi（平铺 STL）
 │   │   └── config/         # 配置 v3：schema / migrate / io
 │   ├── config.py           # 配置门面（对外仍是 AppConfig / StampSpec）
 │   ├── paths.py            # 资源/配置路径解析（区分源码与打包）
@@ -28,7 +28,7 @@ PJ1/
 │   ├── openscad.py         # 子进程调用、STL 测量、探针
 │   ├── validate.py         # 名字预检 + 大小写 + 参数约束（门面）
 │   ├── console.py          # 控制台对齐（中文占两列）
-│   ├── batch.py            # 批次编排 + manifest
+│   ├── batch.py            # 单行批次编排（平铺 STL）
 │   ├── cli.py              # 命令行入口
 │   └── gui/
 │       ├── app.py          # 外壳：共用区 + Notebook + 任务队列 + 配置持久化

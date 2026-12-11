@@ -1,16 +1,15 @@
-"""预览图模块测试：单卡预览尺寸、拼图网格、落盘 PNG。
+"""预览图模块测试：单卡预览尺寸与落字。
 
-口径：底座外形 = 可用区 + 2×留白；mm→px 按 px_per_mm；line_y 基线直接落位。
+口径：底座外形 = 字面 + 2×留白（方案 A），画布按底座开；mm→px 按 px_per_mm；
+line_y 基线直接落位。可用区只是上限，只有比底座小时才画虚线内框。
 """
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from PIL import Image
 
-from stampgen.core.preview import card_image, contact_sheet, save_card_preview
+from stampgen.core.preview import card_image
 
 
 @pytest.fixture(scope="session")
@@ -38,6 +37,12 @@ def test_card_size_follows_base_dimensions(face):
     assert image.size == (141, 96)
 
 
+def test_small_base_still_renders(face):
+    """贴合字面的小底座也要能画：29.95×21.65 → 90×65 px。"""
+    image = card_image(face, ["amber"], [0.0], 6.0, 29.95, 21.65, px_per_mm=3.0)
+    assert image.size == (90, 65)
+
+
 def test_blank_line_does_not_crash(face):
     image = card_image(
         face, ["The Hanson", "", "family"], [1.5, 0.0, -1.5], 6.0, 47.0, 47.0
@@ -53,51 +58,40 @@ def test_single_and_three_lines_render(face):
     assert one.size == three.size == (141, 141)
 
 
-# ---------------- 批次总览拼图 ----------------
-
-
-def _cards(face, n: int) -> list[tuple[str, Image.Image]]:
-    return [
-        (f"card {i}", card_image(face, ["A"], [0.0], 6.0, 47.0, 47.0))
-        for i in range(n)
-    ]
-
-
-def test_contact_sheet_grid_dimensions(face):
-    images = _cards(face, 5)
-    sheet = contact_sheet(images, cols=3, gap_px=12)
-    cell_w, cell_h = 141, 141
-    label_h = 28
-    # 3 列：宽 = 3×cell + 4×gap；2 行：高 = 2×(cell+label) + 3×gap
-    assert sheet.size == (
-        3 * cell_w + 4 * 12,
-        2 * (cell_h + label_h) + 3 * 12,
+def test_area_box_only_drawn_when_smaller_than_base(face):
+    """可用区比底座大（方案 A 的常态）时不该画内框，像素应与不传时一致。"""
+    plain = card_image(face, ["AMBER"], [0.0], 6.0, 30.0, 22.0, px_per_mm=3.0)
+    capped = card_image(
+        face,
+        ["AMBER"],
+        [0.0],
+        6.0,
+        30.0,
+        22.0,
+        px_per_mm=3.0,
+        area_w_mm=40.0,
+        area_h_mm=40.0,
     )
+    assert plain.tobytes() == capped.tobytes()
 
 
-def test_contact_sheet_single_row(face):
-    images = _cards(face, 2)
-    sheet = contact_sheet(images, cols=3, gap_px=10)
-    # 宽度按 cols 网格预留（3 列），高度只有一行
-    assert sheet.size[0] == 3 * 141 + 4 * 10
-    assert sheet.size[1] == (141 + 28) + 2 * 10
-
-
-def test_contact_sheet_empty_is_tiny_image():
-    sheet = contact_sheet([])
-    assert sheet.size == (1, 1)
-
-
-# ---------------- 落盘 ----------------
-
-
-def test_save_card_preview_writes_png(face, tmp_path: Path):
-    out = tmp_path / "nested" / "preview.png"
-    returned = save_card_preview(
-        out, face, ["MARY", "JANE"], [1.5, -1.5], 6.0, 47.0, 47.0, px_per_mm=3.0
+def test_area_box_drawn_when_it_fits_inside(face):
+    inside = card_image(
+        face,
+        ["AMBER"],
+        [0.0],
+        6.0,
+        47.0,
+        47.0,
+        px_per_mm=3.0,
+        area_w_mm=30.0,
+        area_h_mm=30.0,
     )
-    assert returned == out
-    assert out.is_file()
-    with Image.open(out) as im:
-        assert im.format == "PNG"
-        assert im.size == (141, 141)
+    plain = card_image(face, ["AMBER"], [0.0], 6.0, 47.0, 47.0, px_per_mm=3.0)
+    assert inside.tobytes() != plain.tobytes()
+
+
+def test_render_is_rgb(face):
+    image = card_image(face, ["AMBER"], [0.0], 6.0, 30.0, 22.0)
+    assert image.mode == "RGB"
+    assert isinstance(image, Image.Image)

@@ -20,8 +20,8 @@
   单批上限 50 件、单件上限 12 行（超限只标记提示，不丢件）
 - **求解口径**：字号上限 6mm、下限 3mm；放不下先等比缩字号，再压行距（2.0~6.0mm），
   仍超就标 `overflow` 并报超量毫米数，不静默出坏件
-- **多行批次产物**：`INDEX.md` + `json/manifest.json` + 每件 `preview.png` /
-  `report.json` / STL + `preview_all.png` 总览图
+- **多行批次产物**：全部平铺 STL（`<输出根>\<YYYYMMDD_HHMM>\<件名>.stl`），
+  同批重名加 `-2` / `-3`；超限、失败件不产文件，只写在控制台与界面日志里
 - **配置分四区（v3）**：`geometry` / `runtime` / `single` / `multi` / `ui`；
   读旧 v2 配置自动迁移并留 `stampgen_config.json.bak`，写回一律 v3
 - **几何口径独立成 `core/geometry.py`**：可用区、留白、底座高、浮雕高集中一处，
@@ -39,6 +39,18 @@
 - **界面拆外壳**：`gui/app.py` 1201 → 722 行，单行逻辑进 `gui/tabsingle.py`，
   通用部件进 `gui/widgets.py`；字段、默认值、回调、结果表列全部无损搬运
 - **换行按词缝合修正**：`A HAPPY` 不再被拼成 `AHAPPY`（原逻辑只看首项是否单字符）
+
+### 调整（同日拍板，同版本重打包）
+
+- **输出只留 STL**：多行批次删掉每件子文件夹、`preview.png`、`report.json`、
+  `INDEX.md`、`preview_all.png`、`json/manifest.json`；单行批次删掉 `json\manifest.json`
+  与整个 `json\` 目录。批次目录里只剩 `<件名>.stl`，界面仍按件报状态与尺寸
+- **多行底座贴合文案（方案 A）**：底座外形 = 字面（墨迹包围盒）+ 2 × 留白 3.5mm，
+  可用区 40×40 降级为**上限**——只有字面超过上限才缩字号（下限 3.0），
+  到下限仍超再压行距（下限 2.0）。STL 实测包围盒 = 底座外形
+  （amber ≈ 30.0×21.7、Leo ≈ 24.6×21.7、the fork family 缩到 4.75 ≈ 47.0×20.5、
+  The Hanson 5.50/3 行 ≈ 47.0×30.2；厚度 10、总高 16 不变）
+- **单行尺寸零漂移**：`snapshot_single.py` 20/20 不变，与 2.2.8 同参数三角面集合一致
 
 ### 兼容
 

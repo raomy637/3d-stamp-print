@@ -514,7 +514,8 @@ class MultiPanel(ttk.Frame):
                 base_w,
                 base_h,
                 px_per_mm=px,
-                margin_mm=fit.margin_mm,
+                area_w_mm=fit.area_w_mm,
+                area_h_mm=fit.area_h_mm,
             )
             from PIL import ImageTk
 
