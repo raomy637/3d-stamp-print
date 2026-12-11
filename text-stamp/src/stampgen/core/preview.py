@@ -36,9 +36,6 @@ BASE_RECT = "#8a8a86"
 AREA_RECT = "#c9c9c4"
 """可用区框线。"""
 
-LABEL = "#6b6b66"
-"""角落小字颜色。"""
-
 
 def _centered_box(side_w: float, side_h: float, scale: float, image_w: int, image_h: int) -> tuple[float, float, float, float]:
     """居中矩形的 (左, 上, 右, 下) 像素坐标。"""
@@ -80,7 +77,7 @@ def card_image(
 ):
     """画一张卡片预览图。
 
-    * 浅色底；实线标底座外形（= 字面 + 2×留白），角落标底座尺寸；
+    * 浅色底；实线标底座外形（= 字面 + 2×留白），尺寸只写在卡片摘要里；
     * 可用区（只是上限）比底座小时才画虚线内框——正常情况都比底座大，不画；
     * 逐行按 ``line_y`` 基线落字；纯空行（``""``）跳过不画。
 
@@ -132,14 +129,7 @@ def card_image(
             anchor="ms",
         )
 
-    # 角落尺寸标注：用同一份 TTF（PIL 内置位图字体没有中文，会画成方块；
-    # 这里干脆只写「数字 × 数字 mm」，任何字体都有这几个字形）
-    label_px = max(9, round(1.6 * scale))
-    try:
-        small = ImageFont.truetype(str(face.path), label_px)
-    except Exception:  # pragma: no cover - 字体加载失败也不该让预览崩
-        small = ImageFont.load_default()
-    label = f"{base_w_mm:g} × {base_h_mm:g} mm"
-    draw.text((w_px - 4, h_px - 3), label, font=small, fill=LABEL, anchor="rs")
+    # 图内不再标尺寸：这张图就是底座本体，坐标只够写一行字，标了必然贴边；
+    # 尺寸由卡片摘要那行「底座 30 × 22」承担，图上只留墨迹本身。
     return image
 

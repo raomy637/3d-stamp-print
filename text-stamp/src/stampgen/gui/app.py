@@ -417,7 +417,12 @@ class StampApp:
 
     def _apply_tab_state(self) -> None:
         multi = self._active_tab == "multi"
-        # 多行由「可用区 + 自动字号」决定，这几项置灰但保留原值；切回单行即恢复
+        # 多行由「可用区 + 自动字号」决定，这几项置灰但保留原值；切回单行即恢复。
+        # 光改 state 在 Windows 主题下几乎看不出区别，配一个灰底灰字样式才算真的「置灰」。
+        style = ttk.Style(self.root)
+        style.configure(
+            "Locked.TEntry", foreground=widgets.COLOR_MUTED, fieldbackground="#f2f2ef"
+        )
         for field in (
             "base_width_mm",
             "max_width_mm",
@@ -428,6 +433,7 @@ class StampApp:
             widget = self._spec_widgets.get(field)
             if widget is not None:
                 widget.configure(state="disabled" if multi else "normal")
+                widget.configure(style="Locked.TEntry" if multi else "TEntry")
         self.chk_widen.configure(state="disabled" if multi else "normal")
 
         # 结果表是单行专属：多行 tab 只留共用日志框
@@ -574,8 +580,15 @@ class StampApp:
     def _schedule_preview(self) -> None:
         if self._preview_job:
             self.root.after_cancel(self._preview_job)
-        self._preview_job = self.root.after(250, self.panel.preview)
+        self._preview_job = self.root.after(250, self._refresh_previews)
         self._schedule_persist()
+
+    def _refresh_previews(self) -> None:
+        """共用区一改，两个 tab 都要跟着重算，不能只刷单行。"""
+        self._preview_job = None
+        self.panel.preview()
+        if getattr(self, "panel_multi", None) is not None:
+            self.panel_multi.resync()
 
     def _on_case_changed(self, _event=None) -> None:
         """多行没有清单这一步，切换大小写要当场改写卡片文字再重排。"""
