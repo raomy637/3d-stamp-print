@@ -3,14 +3,15 @@
 布局分块（自上而下）：
 
 1. 共用区：印章几何 / 字体（含预览条）/ 配置（OpenSCAD、模板、输出目录、并发）
-2. ``ttk.Notebook``：单行印章 tab（``tabsingle``）／ 多行印章 tab（本期占位）
+2. ``ttk.Notebook``：单行印章 tab（``tabsingle``）／ 多行印章 tab（``tabmulti``）
 3. 结果预览表 + 运行日志
 4. 底部操作栏
 
 参数一改就自动刷新（250ms 防抖），不需要「预览拟合」按钮；
 所有设置写入 ``stampgen_config.json``，下次启动自动恢复。
 
-单行专属逻辑在 :mod:`stampgen.gui.tabsingle`，通用部件在 :mod:`stampgen.gui.widgets`。
+单行专属逻辑在 :mod:`stampgen.gui.tabsingle`，多行专属逻辑在 :mod:`stampgen.gui.tabmulti`，
+通用部件在 :mod:`stampgen.gui.widgets`。
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from .. import batch as batch_mod
 from .. import metrics, paths, validate
 from ..config import CASE_LABELS, AppConfig, load_config, save_config
 from ..fonts import FontFace, FontLibrary
-from . import fontpreview, tabsingle, widgets
+from . import fontpreview, tabsingle, tabmulti, widgets
 
 APP_TITLE = widgets.APP_TITLE
 
@@ -69,6 +70,11 @@ class StampApp:
 
         self._names_source_txt = ""
         """名字清单来自哪个 txt；为空表示用户直接粘贴的。决定输出目录命名。"""
+
+        self._active_tab = "single"
+        """当前激活的 tab：``single`` / ``multi``。"""
+        self._running_panel: object | None = None
+        """正在跑批的面板；done 回调按它分发，避免中途切 tab 错配。"""
 
         self._preview_photo = None
         self._preview_job: str | None = None
@@ -168,6 +174,7 @@ class StampApp:
         outer.pack(fill=tk.BOTH, expand=True)
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(4, weight=1)
+        self._outer = outer
 
         self._build_geometry(outer).grid(row=0, column=0, sticky="we")
 
@@ -181,17 +188,19 @@ class StampApp:
         self.hint_frame = ttk.Frame(outer)
         self.hint_frame.grid(row=2, column=0, sticky="we", pady=(6, 0))
 
-        self.notebook = ttk.Notebook(outer)
-        self.notebook.grid(row=3, column=0, sticky="we", pady=(8, 0))
+        # tab 区外面套一层不跟随内容缩放的框：单行 tab 只要名字清单那么高
+        # （多出来的高度留给结果表），多行 tab 再让它铺满
+        self._tabwrap = ttk.Frame(outer)
+        self._tabwrap.grid(row=3, column=0, sticky="nsew", pady=(8, 0))
+        self._tabwrap.pack_propagate(False)
+
+        self.notebook = ttk.Notebook(self._tabwrap)
+        self.notebook.pack(fill=tk.BOTH, expand=True)
         self.panel = tabsingle.SinglePanel(self.notebook, self)
         self.notebook.add(self.panel, text="单行印章")
-        multi_tab = ttk.Frame(self.notebook)
-        ttk.Label(
-            multi_tab,
-            text="多行印章：下一期接入",
-            foreground=widgets.COLOR_MUTED,
-        ).pack(expand=True, padx=20, pady=40)
-        self.notebook.add(multi_tab, text="多行印章")
+        self.panel_multi = tabmulti.MultiPanel(self.notebook, self)
+        self.notebook.add(self.panel_multi, text="多行印章")
+        self.notebook.bind("<<NotebookTabChanged>>", lambda _e: self._on_tab_changed())
 
         self._build_body(outer).grid(row=4, column=0, sticky="nsew", pady=(8, 0))
         self._build_actions(outer).grid(row=5, column=0, sticky="we", pady=(8, 0))
@@ -219,12 +228,13 @@ class StampApp:
 
         opts = ttk.Frame(box)
         opts.grid(row=1, column=0, columnspan=col, sticky="we", pady=(6, 0))
-        ttk.Checkbutton(
+        self.chk_widen = ttk.Checkbutton(
             opts,
             text="个别名字装不下时加宽它的底座（不缩字）",
             variable=self.var_widen,
             command=self._schedule_preview,
-        ).pack(side="left")
+        )
+        self.chk_widen.pack(side="left")
         ttk.Checkbutton(
             opts,
             text="放不下时自动换行（名字里写 | 可强制分行）",
@@ -335,18 +345,33 @@ class StampApp:
 
     def _build_body(self, parent: ttk.Frame) -> ttk.Widget:
         paned = ttk.Panedwindow(parent, orient=tk.VERTICAL)
+        self._body_paned = paned
         self.table = widgets.ResultTable(paned, text=" 结果预览 ", padding=(8, 6))
         paned.add(self.table, weight=5)
         self.log_box = widgets.LogBox(paned, text=" 运行日志 ", padding=(8, 6))
         paned.add(self.log_box, weight=1)
         return paned
 
+    def _reset_sash(self) -> None:
+        """把分隔条放回「日志框只占 3 行」的位置。
+
+        Panedwindow 的 weight 只影响拉伸时的分配，首次显示时两栏会各占一半，
+        结果日志框吃掉半屏。这里等布局稳定后显式设一次 sash 位置。
+        """
+        try:
+            total = self._body_paned.winfo_height()
+            need = self.log_box.winfo_reqheight()
+            if total > need + 80:
+                self._body_paned.sashpos(0, total - need - 4)
+        except tk.TclError:  # 还没显示出来 / panes 变了
+            pass
+
     def _build_actions(self, parent: ttk.Frame) -> ttk.Widget:
         bar = ttk.Frame(parent)
-        self.btn_start = ttk.Button(bar, text="开始生成", command=self.panel.start, width=12)
+        self.btn_start = ttk.Button(bar, text="开始生成", command=self._on_start_clicked, width=12)
         self.btn_start.pack(side="left")
         self.btn_cancel = ttk.Button(
-            bar, text="取消", command=self.panel.cancel_run, state="disabled", width=8
+            bar, text="取消", command=self._on_cancel_clicked, state="disabled", width=8
         )
         self.btn_cancel.pack(side="left", padx=(8, 0))
 
@@ -357,6 +382,87 @@ class StampApp:
         )
         self.lbl_status.pack(side="right", padx=(0, 10))
         return bar
+
+    # ---------------- tab 切换 ----------------
+
+    def _active_panel(self):
+        return self.panel_multi if self._active_tab == "multi" else self.panel
+
+    def _on_start_clicked(self) -> None:
+        panel = self._active_panel()
+        self._running_panel = panel
+        panel.start()
+
+    def _on_cancel_clicked(self) -> None:
+        self._active_panel().cancel_run()
+
+    def _on_tab_changed(self) -> None:
+        idx = self.notebook.index(self.notebook.select())
+        self._active_tab = "multi" if idx == 1 else "single"
+        self._apply_tab_state()
+
+    def _apply_tab_state(self) -> None:
+        multi = self._active_tab == "multi"
+        # 多行由「可用区 + 自动字号」决定，这六项置灰但保留原值；切回单行即恢复
+        for field in (
+            "base_width_mm",
+            "max_width_mm",
+            "letter_height_mm",
+            "font_size_mm",
+            "letter_spacing",
+        ):
+            widget = self._spec_widgets.get(field)
+            if widget is not None:
+                widget.configure(state="disabled" if multi else "normal")
+        self.chk_widen.configure(state="disabled" if multi else "normal")
+
+        # 结果表是单行专属：多行 tab 只留共用日志框
+        if str(self.table) in self._body_paned.panes():
+            if multi:
+                self._body_paned.forget(self.table)
+        elif not multi:
+            self._body_paned.insert(self.log_box, self.table, weight=5)
+
+        # 垂直方向的分工：单行 tab 名字清单是固定的 5 行，多出来的高度给结果表；
+        # 多行 tab 反过来——卡片流要占满高度，日志框只留几行
+        if multi:
+            self._outer.rowconfigure(3, weight=1, minsize=170)
+            self._outer.rowconfigure(4, weight=0, minsize=0)
+        else:
+            self._outer.rowconfigure(3, weight=0, minsize=170)
+            self._outer.rowconfigure(4, weight=1, minsize=0)
+            self.root.after(120, self._reset_sash)
+
+        # 输出目录按 tab 各存一份，切换即换值（不是禁用）；多行没设过时取默认根
+        if multi:
+            raw_root = self.cfg.multi.output_root_dir
+            if not raw_root:
+                from ..core import batch as core_batch
+
+                raw_root = str(core_batch.default_output_root(self.cfg))
+            self.var_outroot.set(raw_root)
+        else:
+            self.var_outroot.set(self.cfg.output_root_dir)
+        self.cfg.ui.active_tab = self._active_tab
+        self._refresh_output_label()
+        self._update_start_button()
+        if multi:
+            self._set_status(self.panel_multi.var_summary.get())
+        else:
+            self.panel.preview()
+        self._schedule_persist()
+
+    def _update_start_button(self) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+        if self._active_tab == "multi":
+            n = self.panel_multi._effective_count()
+            self.btn_start.configure(
+                text=self.panel_multi.start_button_text(),
+                state="disabled" if n == 0 else "normal",
+            )
+        else:
+            self.btn_start.configure(text="开始生成", state="normal")
 
     # ---------------- 字体 ----------------
 
@@ -459,11 +565,14 @@ class StampApp:
     # ---------------- 配置 ----------------
 
     def _load_cfg_into_ui(self) -> None:
-        self.var_outroot.set(self.cfg.output_root_dir)
         # 故意不自动载入上次的清单：那些名字多半已经生成过了，
         # 一打开就填满会让人以为要重新跑一遍。cfg.names_txt 只留着
         # 给「选择 txt 文件」对话框当初始目录，以及命名输出文件夹。
-        self._refresh_output_label()
+        if self.cfg.ui.active_tab == "multi":
+            self.notebook.select(self.panel_multi)
+        else:
+            self.notebook.select(self.panel)
+        self._apply_tab_state()
         self.panel.preview()
 
     def _case_mode(self) -> str:
@@ -517,7 +626,11 @@ class StampApp:
         cfg.font_style = self.var_style.get() or "Regular"
         # 本次没选文件时保留上次的路径，下次「选择」对话框直接打开那个目录
         cfg.names_txt = self._names_source_txt or self.cfg.names_txt
-        cfg.output_root_dir = self.var_outroot.get().strip()
+        if self._active_tab == "multi":
+            self.panel_multi.sync_to_cfg()
+            cfg.multi.output_root_dir = self.var_outroot.get().strip()
+        else:
+            cfg.output_root_dir = self.var_outroot.get().strip()
         cfg.open_output_after_run = bool(self.var_open_after.get())
         # 与默认值相同就存空串：这样换机器、移动 exe 之后会自动重新探测，
         # 也不会把 PyInstaller 的临时解包路径写进配置。
@@ -560,7 +673,10 @@ class StampApp:
             self.var_out_hint.set("实际输出：请先选择输出目录")
             return
         # 显示下一次生成会落到的具体批次目录（时间戳按当前分钟算）
-        base = batch_mod.derive_output_dir(self._names_source_txt or "names", root)
+        if self._active_tab == "multi":
+            base = Path(root)
+        else:
+            base = batch_mod.derive_output_dir(self._names_source_txt or "names", root)
         self.var_out_hint.set(f"实际输出：{batch_mod.batch_dir(base)}")
 
     # ---------------- 日志与状态 ----------------
@@ -592,7 +708,8 @@ class StampApp:
                 elif kind == "status":
                     self._set_status(payload)
                 elif kind == "done":
-                    self.panel._on_worker_done(payload)
+                    panel = self._running_panel or self._active_panel()
+                    panel._on_worker_done(payload)
         except queue.Empty:
             pass
         self.root.after(100, self._poll_queue)

@@ -37,9 +37,9 @@ class SinglePanel(ttk.Frame):
 
     def _build_names(self) -> None:
         right = ttk.LabelFrame(self, text=" 名字清单 ", padding=(10, 6))
-        right.pack(fill=tk.BOTH, expand=True)
+        right.pack(fill=tk.X, expand=False)
         right.columnconfigure(0, weight=1)
-        right.rowconfigure(1, weight=1)
+        
 
         bar = ttk.Frame(right)
         bar.grid(row=0, column=0, sticky="we", pady=(0, 5))
@@ -56,7 +56,7 @@ class SinglePanel(ttk.Frame):
         ).pack(side="right")
 
         self.editor = widgets.NamesEditor(right, on_scroll=self._on_names_scroll)
-        self.editor.grid(row=1, column=0, sticky="nsew")
+        self.editor.grid(row=1, column=0, sticky="we")
 
         names = self.editor.txt_names
         names.bind("<KeyRelease>", lambda _e: self._on_names_changed())
