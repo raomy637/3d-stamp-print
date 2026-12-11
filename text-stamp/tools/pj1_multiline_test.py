@@ -1,9 +1,10 @@
-"""PJ1 real-run test for the multiline stamp batch (ASCII-only source, stdlib only).
+"""PJ1 real-run test for the multiline stamp batch (stdlib only).
 
 Runs the freshly deployed dist\\v3.0.0\\stampgen-cli.exe over five card groups,
-then measures every produced STL (bounding box + triangle count + blank band)
-and reads back INDEX.md / manifest.json. Writes an ASCII report so the SSH log
-never depends on the console code page.
+then measures every produced STL (bounding box + triangle count + blank band).
+The batch folder now holds nothing but *.stl, so per-piece font / base numbers
+are recomputed in-process from the same PJ1 source. Writes an ASCII report so the
+SSH log never depends on the console code page.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(r"D:\HA1\pj1_test")
+SRC = Path(r"D:\HA1\PJ1\src")
 CLI = Path(r"D:\HA1\PJ1\dist\v3.0.0\stampgen-cli.exe")
 OPENSCAD = Path(r"D:\HA1\PJ1\dist\v3.0.0\OpenSCAD\openscad.exe")
 
@@ -98,40 +100,80 @@ def run_group(gid: int, text: str) -> dict:
         "stderr_tail": (proc.stderr or "").strip().splitlines()[-4:],
         "items": [],
     }
-    man = outdir / "json" / "manifest.json"
-    if man.exists():
-        data = json.loads(man.read_text(encoding="utf-8"))
-        info["summary"] = data.get("summary")
-        for it in data.get("items", []):
-            entry = {
-                "index": it["index"],
-                "name": it["name"],
-                "status": it["status"],
-                "label": it["label"],
-                "font": it["font_size_mm"],
-                "lines": it["line_count"],
-                "text_lines": it["lines"],
-                "base": [it["base_len_mm"], it["base_width_mm"]],
-                "pred": [it["predicted_width_mm"], it["predicted_height_mm"]],
-                "meas": [it["measured_width_mm"], it["measured_height_mm"]],
-                "file": it["file_name"],
-            }
-            if it["file_name"]:
-                stl = outdir / it["folder"] / it["file_name"]
-                if stl.exists():
-                    entry["stl"] = stl_stats(stl)
-                    entry["stl_bytes"] = stl.stat().st_size
-                else:
-                    entry["stl"] = None
-            info["items"].append(entry)
-    else:
-        info["summary"] = None
+    # 批次目录只剩 STL，没有 manifest 可读：用同一份 PJ1 源码在进程内重算
+    # 每件的字号 / 底座（口径与 exe 完全相同），STL 包围盒从平铺文件实测
+    for it in _solve_items(text):
+        entry = dict(it)
+        stl_path = outdir / it["file"] if it["file"] else None
+        if stl_path is not None and stl_path.exists():
+            entry["stl"] = stl_stats(stl_path)
+            entry["stl_bytes"] = stl_path.stat().st_size
+        else:
+            entry["stl"] = None
+        info["items"].append(entry)
+    info["summary"] = {
+        "total": len(info["items"]),
+        "files": len([p for p in outdir.rglob("*.stl")]) if outdir.exists() else 0,
+    }
     info["tree"] = sorted(
         str(p.relative_to(outdir)).replace("\\", "/")
         for p in outdir.rglob("*")
-        if p.is_file()
     ) if outdir.exists() else []
     return info
+
+
+def _solve_items(text: str) -> list[dict]:
+    """In-process solve on the PJ1 source (same code the exe was built from)."""
+    if str(SRC) not in sys.path:
+        sys.path.insert(0, str(SRC))
+    from stampgen.config import AppConfig
+    from stampgen.core import batch as core_batch
+    from stampgen.core import block
+    from stampgen.fonts import FontLibrary
+
+    cfg = AppConfig()
+    lib = FontLibrary()
+    face = lib.find(cfg.font_family, cfg.font_style) or (lib.scan() or [None])[0]
+    fm = lib.metrics(face)
+    cards = block.parse_cards(
+        text,
+        area_w_mm=cfg.multi.area_w_mm,
+        area_h_mm=cfg.multi.area_h_mm,
+        line_gap_mm=cfg.multi.line_gap_mm,
+    )
+    used: dict[str, int] = {}
+    items: list[dict] = []
+    for i, card in enumerate(cards, start=1):
+        name = core_batch._card_name(card)
+        stem = core_batch._unique_folder(core_batch.file_stem(name), used)
+        cap = card.size_cap_mm or cfg.multi.size_cap_mm
+        fit = block.solve_card(
+            card,
+            fm,
+            margin_mm=cfg.geometry.margin_mm,
+            size_cap=cap,
+            size_floor=cfg.multi.size_floor_mm,
+        )
+        blocked = any("not generated" in n or "未参与生成" in n for n in card.notes)
+        ok = not blocked and fit.status not in ("overflow", "empty", "invalid")
+        base = fit.base_size_mm
+        items.append(
+            {
+                "index": i,
+                "name": name,
+                "status": "ok" if ok else "skipped",
+                "label": fit.status,
+                "font": round(fit.font_size_mm, 3),
+                "lines": len(fit.lines),
+                "text_lines": list(fit.lines),
+                "base": [round(base[0], 3), round(base[1], 3)],
+                "pred": [fit.width_mm, fit.height_mm],
+                "meas": [None, None],
+                "file": f"{stem}.stl" if ok else "",
+                "note": " ".join(n for n in card.notes if n),
+            }
+        )
+    return items
 
 
 def main() -> int:
@@ -152,8 +194,7 @@ def main() -> int:
         print(f"=== GROUP {gid} exit={info['exit']} expect: {info['expect']}")
         if info.get("summary"):
             s = info["summary"]
-            print(f"  summary total={s['total']} generated={s['generated']} "
-                  f"skipped={s['skipped']} failed={s['failed']} elapsed={s['elapsed_sec']}s")
+            print(f"  summary cards={s['total']} stl_files={s['files']}")
         for it in info["items"]:
             stl = it.get("stl")
             stl_txt = (f"STL {stl['size'][0]}x{stl['size'][1]}x{stl['size'][2]} tri={stl['tri']} "

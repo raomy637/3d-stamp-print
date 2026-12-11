@@ -11,7 +11,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
 import struct
 import sys
 from pathlib import Path
@@ -65,7 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     for r in report.results:
         stl = None
         if r.file_name:
-            p = outdir / r.folder / r.file_name
+            p = outdir / r.file_name
             if p.exists():
                 stl = stl_stats(p)
         print(f"#{r.index} {r.name!r} label={r.label} font={r.font_size_mm:.2f} "
@@ -74,12 +73,9 @@ def main(argv: list[str] | None = None) -> int:
               f"pred={r.predicted_width_mm:.2f}x{r.predicted_height_mm:.2f} "
               f"meas={r.measured_width_mm}x{r.measured_height_mm} "
               f"stl={None if stl is None else stl[0]} tri={None if stl is None else stl[1]}")
-    man = outdir / "json" / "manifest.json"
-    if man.exists():
-        data = json.loads(man.read_text(encoding="utf-8"))
-        print("manifest cards:",
-              [(it["name"], it["label"], it["font_size_mm"],
-                [it["base_len_mm"], it["base_width_mm"]]) for it in data["items"]])
+    produced = sorted(p.name for p in outdir.rglob("*"))
+    print("outdir:", produced)
+    print("dirs:", sorted(p.name for p in outdir.iterdir() if p.is_dir()))
     print("DONE_EXIT_0")
     return 0
 
