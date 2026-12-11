@@ -255,3 +255,375 @@ def fit_block(
         line_widths=[round(w, 3) for w in widths],
         line_letter_x=[[round(v, 4) for v in xs] for xs in letter_x],
     )
+
+
+# ============================================================================
+# 多行卡片（multi tab）：粘贴框分件解析 + 可用区拟合
+#
+# 口径见 docs/plans/2026-12-11-multiline-tab-design.md：
+#   §4.1 分件与换行 / §4.2 行距（相邻两行墨迹净空）/ §4.3 超限处理顺序 / §5 尺寸口径
+# 本节只做纯计算，不依赖 tkinter；字体度量缺省时从内置字体库取 Arial Regular。
+# ============================================================================
+
+from dataclasses import dataclass, field  # noqa: E402
+
+from ..fonts import FontLibrary  # noqa: E402
+from .geometry import Geometry  # noqa: E402
+from .ink import ink_height_mm  # noqa: E402
+
+MAX_CARDS_PER_BATCH = 50
+"""单批最多几件（§4.1）。超出不硬吞：超出的件在 notes 写明，由批量层跳过。"""
+
+MAX_LINES_PER_CARD = 12
+"""单件最多几行（§4.1）。超出截断并在 notes 里写明。"""
+
+
+@dataclass
+class CardSpec:
+    """粘贴框解析出的一张卡片（一件印章）。"""
+
+    text: str
+    """卡片显示名（件内各行用换行拼回的整段）。"""
+
+    lines: list[str]
+    """件内每行文字；中间允许出现 ``""`` 表示件内空行。"""
+
+    area_w_mm: float = 40.0
+    """可用区宽（印面能压到的范围）。"""
+
+    area_h_mm: float = 40.0
+    """可用区高。"""
+
+    line_gap_mm: float = 2.5
+    """该件设定的行距净空（相邻两行墨迹之间）。"""
+
+    notes: list[str] = field(default_factory=list)
+    """解析层提示（超限 / 截断等），不阻塞求解。"""
+
+
+def _split_inline_breaks(line: str) -> list[str]:
+    """行内 ``||`` 与老 ``|`` 都是强制换行；空段丢弃。"""
+    parts: list[str] = []
+    for chunk in line.split("||"):
+        parts.extend(chunk.split("|"))
+    return [p.strip() for p in parts if p.strip()]
+
+
+def parse_cards(
+    raw: str,
+    area_w_mm: float = 40.0,
+    area_h_mm: float = 40.0,
+    line_gap_mm: float = 2.5,
+) -> list[CardSpec]:
+    """把批量粘贴框文本解析成一组 :class:`CardSpec`。
+
+    规则（设计 §4.1）：
+
+    1. 空行 = 分件；连续多空行算一个分隔；首尾空行忽略；纯空白件丢弃。
+    2. 回车 = 件内换行。
+    3. 整行 ``||`` = 件内空一行（保留为 ``""``）。
+    4. 行内 ``||`` / 老 ``|`` = 强制换行。
+    5. 单批 50 件、单件 12 行：超出不抛异常，在 ``notes`` 写明。
+    """
+    raw = raw or ""
+    groups: list[list[str]] = []
+    current: list[str] = []
+
+    def flush() -> None:
+        nonlocal current
+        if any(ln.strip() for ln in current):
+            groups.append(current)
+        current = []
+
+    for physical in raw.splitlines():
+        stripped = physical.strip()
+        if stripped == "":
+            flush()
+        elif stripped == "||":
+            current.append("")
+        else:
+            current.extend(_split_inline_breaks(physical))
+    flush()
+
+    cards: list[CardSpec] = []
+    for index, lines in enumerate(groups):
+        notes: list[str] = []
+        kept = list(lines)
+        if len(lines) > MAX_LINES_PER_CARD:
+            kept = lines[:MAX_LINES_PER_CARD]
+            notes.append(
+                f"单件最多 {MAX_LINES_PER_CARD} 行，已截断前 {MAX_LINES_PER_CARD} 行，"
+                f"其余 {len(lines) - MAX_LINES_PER_CARD} 行未参与排版"
+            )
+        if index >= MAX_CARDS_PER_BATCH:
+            notes.append(f"单批最多 {MAX_CARDS_PER_BATCH} 件，本件超出上限，未参与生成")
+        cards.append(
+            CardSpec(
+                text="\n".join(kept),
+                lines=kept,
+                area_w_mm=area_w_mm,
+                area_h_mm=area_h_mm,
+                line_gap_mm=line_gap_mm,
+                notes=notes,
+            )
+        )
+    return cards
+
+
+@dataclass
+class BoxFit:
+    """一件卡片在可用区内的求解结果，可直接喂给界面预览与渲染。"""
+
+    lines: list[str]
+    """实际参与排版的行（不含纯空行）。"""
+
+    font_size_mm: float
+    line_gap_mm: float
+    """实际使用的行距净空（相邻两行墨迹之间）。"""
+
+    line_y: list[float]
+    """每行基线 Y（已整体居中，与 ``lines`` 等长）。"""
+
+    line_widths: list[float]
+    width_mm: float
+    """墨迹总宽（最宽一行）。"""
+
+    height_mm: float
+    """墨迹总高（顶到顶、底到底）。"""
+
+    status: str
+    """``ok`` / ``size_shrunk`` / ``gap_compressed`` / ``overflow`` / ``empty``。"""
+
+    notes: list[str] = field(default_factory=list)
+
+    overflow_w_mm: float = 0.0
+    """超出可用宽多少（0 = 没超）。"""
+
+    overflow_h_mm: float = 0.0
+    """超出可用高多少（0 = 没超）。"""
+
+    size_cap_mm: float = 6.0
+
+    area_w_mm: float = 40.0
+    area_h_mm: float = 40.0
+    margin_mm: float = 3.5
+
+    @property
+    def base_size_mm(self) -> tuple[float, float]:
+        """底座外形 = 可用区 + 四边留白（:class:`Geometry`）。"""
+        return Geometry(
+            area_w_mm=self.area_w_mm,
+            area_h_mm=self.area_h_mm,
+            margin_mm=self.margin_mm,
+        ).base_size_mm()
+
+
+def _default_metrics() -> FaceMetrics | None:
+    """缺省字体度量：内置库的 Arial Regular，找不到则退回第一面。"""
+    try:
+        lib = FontLibrary()
+        faces = lib.scan()
+        if not faces:
+            return None
+        face = lib.find("Arial", "Regular") or faces[0]
+        return lib.metrics(face)
+    except Exception:
+        return None
+
+
+def _measure_lines(
+    metrics: FaceMetrics,
+    lines: list[str],
+    size: float,
+    gap: float,
+    weight: float,
+) -> tuple[list[float], list[float], float]:
+    """在给定字号 / 行距净空下量出每行宽、基线 Y 与墨迹总高。
+
+    行距口径与 :func:`layout_lines` 一致：``step = gap + hi(下行) − lo(上行)``，
+    两行字高不等时净空也精确等于 gap。基线已整体平移到墨迹居中。
+    """
+    boxes = [_ink_box(metrics, ln, size, weight) for ln in lines]
+    widths = [predict_width(metrics, ln, size, 1.0, weight) for ln in lines]
+    baselines = [0.0]
+    for i in range(1, len(lines)):
+        step = gap + boxes[i][1] - boxes[i - 1][0]
+        baselines.append(baselines[-1] - step)
+    top = boxes[0][1] + baselines[0]
+    bottom = boxes[-1][0] + baselines[-1]
+    shift = -(top + bottom) / 2.0
+    ys = [b + shift for b in baselines]
+    return widths, ys, top - bottom
+
+
+def _wrap_line(
+    metrics: FaceMetrics, line: str, area_w: float, size: float, weight: float
+) -> list[str]:
+    """兜底：某单行在字号下限仍超宽时，先按空格拆词，再按字符均衡分行。"""
+    def width_of(chunk: str) -> float:
+        return predict_width(metrics, chunk, size, 1.0, weight)
+
+    if width_of(line) <= area_w + 1e-9:
+        return [line]
+
+    words = line.split()
+    if len(words) > 1:
+        for k in range(2, len(words) + 1):
+            parts = _balanced_split(words, k, width_of)
+            if max(width_of(p) for p in parts) <= area_w + 1e-9:
+                return parts
+        return _balanced_split(words, len(words), width_of)
+
+    chars = list(line)
+    for k in range(2, len(chars) + 1):
+        parts = _balanced_split(chars, k, width_of)
+        if max(width_of(p) for p in parts) <= area_w + 1e-9:
+            return parts
+    return _balanced_split(chars, len(chars), width_of)
+
+
+def fit_box(
+    lines: list[str],
+    area_w: float,
+    area_h: float,
+    gap: float,
+    size_cap: float = 6.0,
+    size_floor: float = 3.0,
+    min_gap: float = 2.0,
+    weight_mm: float = 0.0,
+    metrics: FaceMetrics | None = None,
+) -> BoxFit:
+    """把一组行排进可用区，按 §4.3 顺序处理超限：
+
+    1. 起点字号 = 字号上限（行距取设定值）；
+    2. 超出先等比缩字号，行距净空不变；
+    3. 字号到下限仍超，再压行距到 ``min_gap``，字号不动；
+    4. 仍超则 ``status="overflow"`` 并写明宽 / 高各超多少 mm，不抛异常。
+    """
+    metrics = metrics or _default_metrics()
+    weight = max(0.0, weight_mm)
+    raw = [ln.strip() for ln in (lines or []) if ln and ln.strip()]
+
+    def _empty(status: str, message: str) -> BoxFit:
+        return BoxFit(
+            lines=[], font_size_mm=0.0, line_gap_mm=gap, line_y=[],
+            line_widths=[], width_mm=0.0, height_mm=0.0, status=status,
+            notes=[message], area_w_mm=area_w, area_h_mm=area_h, size_cap_mm=size_cap,
+        )
+
+    if not raw:
+        return _empty("empty", "文案为空")
+    if metrics is None:
+        return _empty("invalid", "字体度量不可用，无法求解")
+
+    # 兜底：字号压到下限仍超宽的单行，按空格拆词（再不行按字符）
+    wrapped: list[str] = []
+    for ln in raw:
+        wrapped.extend(_wrap_line(metrics, ln, area_w, size_floor, weight))
+    raw = wrapped
+
+    gap0 = gap
+    size = size_cap
+    notes: list[str] = []
+    status = "ok"
+    n = len(raw)
+
+    widths, ys, span = _measure_lines(metrics, raw, size, gap0, weight)
+    widest = max(widths)
+
+    # 反解满足宽 / 高的最大字号：宽与字号成正比；
+    # 高 = 各行墨高之和 + 行距净空×(n-1)，墨高也与字号成正比。
+    size_w = size_cap * area_w / widest if widest > 1e-9 else float("inf")
+    ink_sum_cap = sum(ink_height_mm(metrics, ln, size_cap) for ln in raw)
+    free_h = area_h - gap0 * (n - 1)
+    if free_h <= 0:
+        # 光行距就把可用高吃光了：任何字号都放不下，必须走「压行距」那一步。
+        # 这里若给 inf，会被当成「高度无限宽裕」，白白跳过压行距。
+        size_h = 0.0
+    elif ink_sum_cap > 1e-9:
+        size_h = size_cap * free_h / ink_sum_cap
+    else:
+        size_h = float("inf")
+    solved = min(size_w, size_h)
+
+    if solved < size_cap - 1e-9:
+        if solved >= size_floor - 1e-9:
+            # 阶段 3：缩字号，行距不变
+            size = max(size_floor, solved)
+            status = "size_shrunk"
+            notes.append(
+                f"放不下，字号从 {size_cap:.2f} 缩到 {size:.2f}mm（行距保持 {gap0:.2f}mm）"
+            )
+            widths, ys, span = _measure_lines(metrics, raw, size, gap0, weight)
+        else:
+            # 阶段 4：字号到下限仍超，压行距（字号不动）
+            size = size_floor
+            widths, ys, span = _measure_lines(metrics, raw, size, gap0, weight)
+            ink_sum_floor = sum(ink_height_mm(metrics, ln, size) for ln in raw)
+            gap_h = (area_h - ink_sum_floor) / (n - 1) if n > 1 else float("inf")
+            if gap_h >= min_gap - 1e-9:
+                gap_eff = max(min_gap, min(gap0, gap_h))
+            else:
+                gap_eff = min_gap
+            if gap_eff < gap0 - 1e-9:
+                status = "gap_compressed"
+                notes.append(
+                    f"字号已到下限 {size_floor:.2f}mm，行距从 {gap0:.2f} 压到 {gap_eff:.2f}mm"
+                )
+            else:
+                status = "size_shrunk"
+                notes.append(f"字号已缩到下限 {size_floor:.2f}mm")
+            gap0 = gap_eff
+            widths, ys, span = _measure_lines(metrics, raw, size, gap0, weight)
+
+    widest = max(widths)
+    overflow_w = max(0.0, widest - area_w)
+    overflow_h = max(0.0, span - area_h)
+    if overflow_w > 1e-9 or overflow_h > 1e-9:
+        status = "overflow"
+        parts = []
+        if overflow_w > 1e-9:
+            parts.append(f"宽超出 {overflow_w:.2f}mm")
+        if overflow_h > 1e-9:
+            parts.append(f"高超出 {overflow_h:.2f}mm")
+        notes.append("；".join(parts) + "，请缩短文案或加大可用区")
+
+    return BoxFit(
+        lines=list(raw),
+        font_size_mm=round(size, 3),
+        line_gap_mm=round(gap0, 3),
+        line_y=[round(v, 4) for v in ys],
+        line_widths=[round(w, 3) for w in widths],
+        width_mm=round(widest, 3),
+        height_mm=round(span, 3),
+        status=status,
+        notes=notes,
+        overflow_w_mm=round(overflow_w, 3),
+        overflow_h_mm=round(overflow_h, 3),
+        size_cap_mm=size_cap,
+        area_w_mm=area_w,
+        area_h_mm=area_h,
+    )
+
+
+def solve_card(
+    card: CardSpec,
+    face_metrics: FaceMetrics,
+    margin_mm: float = 3.5,
+    size_cap: float = 6.0,
+    size_floor: float = 3.0,
+) -> BoxFit:
+    """界面唯一入口：一张 :class:`CardSpec` 走完整可用区求解。"""
+    fit = fit_box(
+        card.lines,
+        card.area_w_mm,
+        card.area_h_mm,
+        card.line_gap_mm,
+        size_cap=size_cap,
+        size_floor=size_floor,
+        min_gap=2.0,
+        weight_mm=0.0,
+        metrics=face_metrics,
+    )
+    fit.margin_mm = margin_mm
+    return fit
