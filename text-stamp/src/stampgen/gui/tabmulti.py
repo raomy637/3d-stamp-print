@@ -169,7 +169,6 @@ class MultiPanel(ttk.Frame):
     def _on_canvas_resize(self, event) -> None:
         self.canvas.itemconfigure(self._inner_id, width=event.width)
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
-
     # ---------------- 默认值读写 ----------------
 
     def _read_defaults(self) -> tuple[float, float, float, float]:
@@ -331,8 +330,8 @@ class MultiPanel(ttk.Frame):
 
         param = ttk.Frame(body)
         param.grid(row=0, column=1, sticky="nsew", padx=(0, 10))
-        param.columnconfigure(1, weight=1)
-        param.columnconfigure(3, weight=1)
+        # 标签定宽 + 输入框定宽，四格才对得齐；多余宽度留给末尾的弹簧列
+        param.columnconfigure(4, weight=1)
 
         spec = entry["spec"]
         entry["var_w"] = tk.StringVar(value=f"{spec.area_w_mm:g}")
@@ -350,24 +349,28 @@ class MultiPanel(ttk.Frame):
             ("字号上限", entry["var_cap"], 2, 1),
         ]
         for label, var, col, row in cells:
-            ttk.Label(param, text=label).grid(
+            ttk.Label(param, text=label, width=8, anchor="e").grid(
                 row=row, column=col, sticky="e", padx=(0, 4), pady=(4 if row else 0, 0)
             )
-            ent = ttk.Entry(param, textvariable=var, width=5)
+            ent = ttk.Entry(param, textvariable=var, width=5, justify="right")
             ent.grid(
-                row=row, column=col + 1, sticky="w", padx=(0, 10), pady=(4 if row else 0, 0)
+                row=row, column=col + 1, sticky="w", padx=(0, 14), pady=(4 if row else 0, 0)
             )
             ent.bind("<FocusOut>", lambda _e, e=entry: self._on_card_param(e))
             ent.bind("<Return>", lambda _e, e=entry: self._on_card_param(e))
 
+        # 摘要行铺在整张卡底部：一行放得下，卡片之间基线也对得齐
         entry["lbl_summary"] = ttk.Label(
-            param, text="", foreground=widgets.COLOR_MUTED, wraplength=330, justify="left"
+            body, text="", foreground=widgets.COLOR_MUTED, wraplength=860, justify="left"
         )
-        entry["lbl_summary"].grid(row=2, column=0, columnspan=4, sticky="w", pady=(4, 0))
+        entry["lbl_summary"].grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(4, 0)
+        )
 
         preview_col = ttk.Frame(body)
-        preview_col.grid(row=0, column=2, sticky="ne")        # 用 Canvas 而不是 Label：tk.Label 的 width/height 是字符/行单位，
+        # 用 Canvas 而不是 Label：tk.Label 的 width/height 是字符/行单位，
         # 给 102 会把这块撑到八百多像素宽，把预览图挤出可视区
+        preview_col.grid(row=0, column=2, sticky="ne")
         entry["preview"] = tk.Canvas(
             preview_col,
             width=78,
@@ -532,6 +535,15 @@ class MultiPanel(ttk.Frame):
         for index, entry in enumerate(self._cards, start=1):
             entry["idx_label"].configure(text=str(index))
         self._refresh_summary()
+        # 卡片是后加进 canvas 的，宽度要重新对齐一次，
+        # 否则内层框架按自己的需求宽度撑开，右边会被裁掉
+        self._sync_inner_width()
+
+    def _sync_inner_width(self) -> None:
+        width = self.canvas.winfo_width()
+        if width > 1:
+            self.canvas.itemconfigure(self._inner_id, width=width)
+        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
 
     # ---------------- 汇总与按钮 ----------------
 
@@ -560,7 +572,7 @@ class MultiPanel(ttk.Frame):
                 f"共 {len(active)} 件 · {state} · 最大占用 {max_w:.1f} × {max_h:.1f}mm"
             )
         face = self.app._current_face()
-        self.var_font_label.set(f"{face.label}（内置）" if face else "")
+        self.var_font_label.set(face.label if face else "")
         self.btn_parse.configure(text=f"解析为 {len(active)} 个印章")
         self.app._update_start_button()
         # 底部状态栏在多行 tab 下显示这份汇总，否则解析完还停在上一次的文字
