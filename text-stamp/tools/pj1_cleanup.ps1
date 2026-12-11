@@ -31,7 +31,12 @@ $targets = @(
     'D:\HA1\pj1_gui_cards_probe.py',
     'D:\HA1\card_override_test.py',
     'D:\HA1\proc_list.ps1',
-    'D:\HA1\pj1_cmp_batch.cmd'
+    'D:\HA1\pj1_cmp_batch.cmd',
+    'D:\HA1\cards_probe.cmd',
+    'D:\HA1\cards_probe.log',
+    'D:\HA1\pj1_run_cmd_task.ps1',
+    'D:\HA1\pj1_proc_list.ps1',
+    'D:\HA1\compare_stl_set.py'
 )
 foreach ($p in $targets) {
     if (Test-Path -LiteralPath $p) {
