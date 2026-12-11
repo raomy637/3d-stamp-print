@@ -187,5 +187,7 @@ def _ink_box(metrics: FaceMetrics, text: str, size_mm: float, weight_mm: float) 
 
 
 def _join(items: list[str]) -> str:
-    """字母之间不加空格，词之间用空格 —— 字符切分靠 ``items`` 里每项只有一个字符。"""
-    return " ".join(items) if len(items) and len(items[0]) > 1 else "".join(items)
+    """词之间用空格，字符之间不加空格 —— 判据是「是否所有项都是单字符」。"""
+    if not items:
+        return ""
+    return "".join(items) if all(len(item) == 1 for item in items) else " ".join(items)
