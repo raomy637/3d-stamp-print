@@ -10,6 +10,7 @@ taskkill /IM StampGen.exe /F 2>$null | Out-Null
 
 $targets = @(
     'D:\HA1\pj1_test',
+    'D:\HA1\pj1_card',
     'D:\HA1\PJ1_build_v3',
     'D:\HA1\cmp',
     'D:\HA1\build_src_v3.zip',
@@ -17,6 +18,7 @@ $targets = @(
     'D:\HA1\step2.log',
     'D:\HA1\guishot1.log',
     'D:\HA1\pj1_test.log',
+    'D:\HA1\card.log',
     'D:\HA1\cmp.log',
     'D:\HA1\cmp2.log',
     'D:\HA1\step_sync_build.ps1',
@@ -24,8 +26,11 @@ $targets = @(
     'D:\HA1\hash_tree_lf.ps1',
     'D:\HA1\deploy_v3_overwrite.ps1',
     'D:\HA1\gui_shot_on_target.ps1',
+    'D:\HA1\gui_shot_multi.py',
     'D:\HA1\pj1_multiline_test.py',
     'D:\HA1\pj1_gui_cards_probe.py',
+    'D:\HA1\card_override_test.py',
+    'D:\HA1\proc_list.ps1',
     'D:\HA1\pj1_cmp_batch.cmd'
 )
 foreach ($p in $targets) {
