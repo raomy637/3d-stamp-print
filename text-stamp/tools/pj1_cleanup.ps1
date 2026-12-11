@@ -36,7 +36,14 @@ $targets = @(
     'D:\HA1\cards_probe.log',
     'D:\HA1\pj1_run_cmd_task.ps1',
     'D:\HA1\pj1_proc_list.ps1',
-    'D:\HA1\compare_stl_set.py'
+    'D:\HA1\compare_stl_set.py',
+    'D:\HA1\case_out',
+    'D:\HA1\case_cards.txt',
+    'D:\HA1\case_probe.cmd',
+    'D:\HA1\case_probe.log',
+    'D:\HA1\pj1_case_gui.png',
+    'D:\HA1\build2.log',
+    'D:\HA1\verify2.log'
 )
 foreach ($p in $targets) {
     if (Test-Path -LiteralPath $p) {

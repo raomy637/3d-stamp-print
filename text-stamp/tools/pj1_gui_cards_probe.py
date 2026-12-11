@@ -85,6 +85,7 @@ def main() -> int:
     ap.add_argument("--cards", default=str(CARDS))
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--widen", default="", help="index:area_w[,index:area_w...]")
+    ap.add_argument("--case", default="", help="case key: keep / upper / capitalize / lower")
     args = ap.parse_args()
 
     sys.path.insert(0, str(SRC))
@@ -119,6 +120,18 @@ def main() -> int:
     time.sleep(1.2)
     print(f"[OK] parsed {len(panel._cards)} cards")
 
+    if args.case:
+        # same path as the user: pick the combo value, then fire the handler the
+        # <<ComboboxSelected>> binding calls (MultiPanel.apply_case + preview refresh)
+        from stampgen.config import CASE_LABELS
+
+        app.var_case.set(CASE_LABELS[args.case])
+        app._on_case_changed()
+        root.update_idletasks()
+        root.update()
+        time.sleep(1.2)
+        print(f"[OK] case -> {args.case} ({CASE_LABELS[args.case]})")
+
     for pair in [p for p in args.widen.split(",") if p.strip()]:
         idx_s, w_s = pair.split(":")
         idx, w = int(idx_s), float(w_s)
@@ -143,7 +156,9 @@ def main() -> int:
         fit = entry.get("fit")
         spec = entry["spec"]
         base = None if fit is None else fit.base_size_mm
-        print(f"  card {i}: lines={spec.lines} area_w={spec.area_w_mm:g} "
+        print(f"  card {i}: lines={spec.lines} raw={entry.get('raw_text')!r} "
+              f"card_text={entry['text'].get('1.0', 'end-1c')!r} "
+              f"area_w={spec.area_w_mm:g} "
               f"fit={None if fit is None else fit.status} "
               f"size={None if fit is None else round(fit.font_size_mm, 2)} "
               f"base={None if base is None else (round(base[0], 1), round(base[1], 1))}")
