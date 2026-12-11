@@ -48,6 +48,12 @@ def _centered_box(side_w: float, side_h: float, scale: float, image_w: int, imag
     return cx - hw, cy - hh, cx + hw, cy + hh
 
 
+def _text_width_px(draw, text: str, font) -> float:
+    """一行字的实测像素宽（用真实的墨迹边界，不是字宽估算）。"""
+    left, _top, right, _bottom = draw.textbbox((0, 0), text, font=font, anchor="ls")
+    return float(right - left)
+
+
 def _dashed_rect(draw, box: tuple[float, float, float, float], color: str, dash: int = 6, gap: int = 5) -> None:
     """PIL 没有现成虚线矩形，沿四条边分段画虚线。"""
     x0, y0, x1, y1 = box
@@ -98,6 +104,15 @@ def card_image(
     # 字号：OpenSCAD 内部 4/3 放大，预览口径必须一致
     font_px = max(6, round(font_size_mm * OPENSCAD_SIZE_SCALE * scale))
     font = ImageFont.truetype(str(face.path), font_px)
+    # Pillow 的字宽与 OpenSCAD 的实测字宽有 1~2% 出入，缩略图小的时候这点偏差
+    # 会让最宽的行顶出可用区、看着像被裁掉；这里按实测像素宽再收一次
+    shown = [ln for ln in lines if ln and ln.strip()]
+    if shown:
+        widest = max(_text_width_px(draw, ln, font) for ln in shown)
+        area_w_px = max(1.0, (base_w_mm - 2.0 * margin_mm) * scale)
+        if widest > area_w_px:
+            font_px = max(6, int(font_px * area_w_px / widest))
+            font = ImageFont.truetype(str(face.path), font_px)
     for ln, y in zip(lines, line_y):
         if not ln or not ln.strip():
             continue
