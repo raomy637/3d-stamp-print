@@ -9,18 +9,32 @@
 PJ1/
 ├── AGENTS.md               # 入口（路由），改代码前先读
 ├── src/stampgen/           # 主程序包
-│   ├── config.py           # 参数模型 + JSON 持久化
+│   ├── core/               # 纯计算层（不 import tkinter，可独立测）
+│   │   ├── result.py       # FitResult + 状态口径
+│   │   ├── ink.py          # 字宽/墨高模型、换行缝合
+│   │   ├── single.py       # 单行限宽求解
+│   │   ├── block.py        # 多行：卡片解析 + 可用区求解
+│   │   ├── geometry.py     # 底座与可用区口径（留白、底座高、浮雕高）
+│   │   ├── naming.py       # 名字清洗、大小写、字符数预检
+│   │   ├── preview.py      # 卡片预览图 / 总览拼图（Pillow）
+│   │   ├── render.py       # 渲染门面（导出 STL / 测尺寸 / 预热）
+│   │   ├── batch.py        # 单行批次 + 多行 run_multi
+│   │   └── config/         # 配置 v3：schema / migrate / io
+│   ├── config.py           # 配置门面（对外仍是 AppConfig / StampSpec）
 │   ├── paths.py            # 资源/配置路径解析（区分源码与打包）
 │   ├── fonts.py            # 字体库、度量读取、fontconfig 注入
-│   ├── metrics.py          # 字宽模型 + 限宽求解
+│   ├── metrics.py          # 字宽模型门面（re-export core）
 │   ├── template.py         # SCAD 参数渲染
 │   ├── openscad.py         # 子进程调用、STL 测量、探针
-│   ├── validate.py         # 名字预检 + 大小写 + 参数约束
+│   ├── validate.py         # 名字预检 + 大小写 + 参数约束（门面）
 │   ├── console.py          # 控制台对齐（中文占两列）
 │   ├── batch.py            # 批次编排 + manifest
 │   ├── cli.py              # 命令行入口
 │   └── gui/
-│       ├── app.py          # 图形界面
+│       ├── app.py          # 外壳：共用区 + Notebook + 任务队列 + 配置持久化
+│       ├── tabsingle.py    # 单行印章 tab
+│       ├── tabmulti.py     # 多行印章 tab（卡片流）
+│       ├── widgets.py      # 通用部件（结果表 / 日志框 / 名字框 / 单位输入框）
 │       └── fontpreview.py  # Pillow 字体预览条
 ├── legacy/                 # 旧版（当前可用）
 │   ├── batch_3Dnames.py    # 旧版批量脚本（含并发渲染）
@@ -43,7 +57,13 @@ PJ1/
 │   ├── build.py            # 新版 PyInstaller 打包
 │   ├── build_legacy.py     # 旧版 PyInstaller 打包
 │   ├── verify_build.py     # 跑 exe 做功能回归
-│   ├── gui_smoke.py        # GUI 冒烟测试 + 截图
+│   ├── gui_smoke.py        # 拉起打包 exe，校验窗口并截图
+│   ├── gui_boot_check.py   # 进程内构造界面，秒级自检
+│   ├── snapshot_single.py  # 单行尺寸基线（重构前后逐位比对）
+│   ├── compare_stl.py      # 两份 STL 的三角面集合与包围盒比对
+│   ├── build_on_target.ps1 # 在打印电脑上用 .venv313 打包（不动现有 PJ1）
+│   ├── deploy_on_target.ps1# 把新版本部署到 dist\vX.Y.Z，旧版本原样保留
+│   ├── smoke_interactive.ps1 # ssh 会话起不窗口时，用计划任务在登录会话里跑 GUI 冒烟
 │   ├── entry_gui.py        # 打包入口（界面，带崩溃兜底）
 │   └── entry_cli.py        # 打包入口（命令行）
 ├── letter_blocks/          # 字母块子项目（独立：自带 README / scad / scripts / out）
