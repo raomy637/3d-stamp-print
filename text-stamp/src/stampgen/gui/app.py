@@ -84,7 +84,9 @@ class StampApp:
 
         root.title(APP_TITLE)
         root.geometry("1240x980")
-        root.minsize(1040, 800)
+        # 单行 tab 左栏 320 + 结果表 9 列约 780（含滚动条）：低于这个宽度表格列会被挤掉，
+        # 所以最小宽度按「左栏 + 全部列 + 边距」定，不允许拖到看不全字段
+        root.minsize(1160, 820)
         self._set_icon()
 
         self._build_vars()
@@ -202,7 +204,8 @@ class StampApp:
         self.notebook.add(self.panel_multi, text="多行印章")
         self.notebook.bind("<<NotebookTabChanged>>", lambda _e: self._on_tab_changed())
 
-        self._build_body(outer).grid(row=4, column=0, sticky="nsew", pady=(8, 0))
+        self.log_box = self._build_body(outer)
+        self.log_box.grid(row=4, column=0, sticky="we", pady=(8, 0))
         self._build_actions(outer).grid(row=5, column=0, sticky="we", pady=(8, 0))
 
     def _build_geometry(self, parent: ttk.Frame) -> ttk.Widget:
@@ -358,27 +361,9 @@ class StampApp:
         return left
 
     def _build_body(self, parent: ttk.Frame) -> ttk.Widget:
-        paned = ttk.Panedwindow(parent, orient=tk.VERTICAL)
-        self._body_paned = paned
-        self.table = widgets.ResultTable(paned, text=" 结果预览 ", padding=(8, 6))
-        paned.add(self.table, weight=5)
-        self.log_box = widgets.LogBox(paned, text=" 运行日志 ", padding=(8, 6))
-        paned.add(self.log_box, weight=1)
-        return paned
-
-    def _reset_sash(self) -> None:
-        """把分隔条放回「日志框只占 3 行」的位置。
-
-        Panedwindow 的 weight 只影响拉伸时的分配，首次显示时两栏会各占一半，
-        结果日志框吃掉半屏。这里等布局稳定后显式设一次 sash 位置。
-        """
-        try:
-            total = self._body_paned.winfo_height()
-            need = self.log_box.winfo_reqheight()
-            if total > need + 80:
-                self._body_paned.sashpos(0, total - need - 4)
-        except tk.TclError:  # 还没显示出来 / panes 变了
-            pass
+        """底部只留运行日志；名字清单与结果表都在单行 tab 里左右排。"""
+        self.log_box = widgets.LogBox(parent, text=" 运行日志 ", padding=(8, 6))
+        return self.log_box
 
     def _build_actions(self, parent: ttk.Frame) -> ttk.Widget:
         bar = ttk.Frame(parent)
@@ -436,22 +421,9 @@ class StampApp:
                 widget.configure(style="Locked.TEntry" if multi else "TEntry")
         self.chk_widen.configure(state="disabled" if multi else "normal")
 
-        # 结果表是单行专属：多行 tab 只留共用日志框
-        if str(self.table) in self._body_paned.panes():
-            if multi:
-                self._body_paned.forget(self.table)
-        elif not multi:
-            self._body_paned.insert(self.log_box, self.table, weight=5)
-
-        # 垂直方向的分工：单行 tab 名字清单是固定的 5 行，多出来的高度给结果表；
-        # 多行 tab 反过来——卡片流要占满高度，日志框只留几行
-        if multi:
-            self._outer.rowconfigure(3, weight=1, minsize=170)
-            self._outer.rowconfigure(4, weight=0, minsize=0)
-        else:
-            self._outer.rowconfigure(3, weight=0, minsize=170)
-            self._outer.rowconfigure(4, weight=1, minsize=0)
-            self.root.after(120, self._reset_sash)
+        # 两个 tab 都由各自面板铺满；底部日志固定 3 行，不再参与抢高度
+        self._outer.rowconfigure(3, weight=1, minsize=170)
+        self._outer.rowconfigure(4, weight=0, minsize=0)
 
         # 输出目录按 tab 各存一份，切换即换值（不是禁用）；多行没设过时取默认根
         if multi:

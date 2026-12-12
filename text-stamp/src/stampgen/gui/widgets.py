@@ -194,7 +194,7 @@ class LogBox(ttk.LabelFrame):
 class NamesEditor(ttk.Frame):
     """名字清单编辑区：行号列 + 主文本框 + 垂直滚动条。"""
 
-    def __init__(self, parent, on_scroll=None) -> None:
+    def __init__(self, parent, on_scroll=None, height: int = 5) -> None:
         super().__init__(parent)
         self._on_scroll_cb = on_scroll
         self.columnconfigure(1, weight=1)
@@ -216,7 +216,9 @@ class NamesEditor(ttk.Frame):
         )
         self.txt_lineno.grid(row=0, column=0, sticky="ns")
 
-        self.txt_names = tk.Text(self, height=5, wrap="none", undo=True, relief="solid", borderwidth=1)
+        self.txt_names = tk.Text(
+            self, height=height, wrap="none", undo=True, relief="solid", borderwidth=1
+        )
         self.txt_names.grid(row=0, column=1, sticky="nsew")
 
         self.names_scroll = ttk.Scrollbar(self, orient="vertical")
