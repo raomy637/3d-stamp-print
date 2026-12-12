@@ -30,33 +30,51 @@ class SinglePanel(ttk.Frame):
         self.var_names_stat = tk.StringVar(value="共 0 个")
         self.var_names_file = tk.StringVar(value="")
 
-        self._build_names()
+        self._build_body()
         widgets.bind_drop(self.editor.txt_names, self._on_drop)
+
+    # ---------------- 主体：左清单 / 右结果 ----------------
+
+    def _build_body(self) -> None:
+        """左窄右宽：左边名字清单，右边结果预览，中间分隔条可拖。"""
+        split = ttk.Panedwindow(self, orient=tk.HORIZONTAL)
+        split.pack(fill=tk.BOTH, expand=True)
+        self.split = split
+
+        left = ttk.Frame(split, width=320)
+        # 关掉尺寸传播，左栏才会老老实实停在 320，不会被名字框的要求宽度顶大
+        left.pack_propagate(False)
+        split.add(left, weight=0)
+        self._build_names(left)
+
+        self.app.table = widgets.ResultTable(split, text=" 结果预览 ", padding=(8, 6))
+        split.add(self.app.table, weight=1)
 
     # ---------------- 名字清单 ----------------
 
-    def _build_names(self) -> None:
-        right = ttk.LabelFrame(self, text=" 名字清单 ", padding=(10, 6))
-        right.pack(fill=tk.X, expand=False)
-        right.columnconfigure(0, weight=1)
-        
+    def _build_names(self, parent) -> None:
+        left = ttk.LabelFrame(parent, text=" 名字清单 ", padding=(10, 6))
+        left.pack(fill=tk.BOTH, expand=True)
+        left.columnconfigure(0, weight=1)
+        left.rowconfigure(3, weight=1)
 
-        bar = ttk.Frame(right)
+        bar = ttk.Frame(left)
         bar.grid(row=0, column=0, sticky="we", pady=(0, 5))
         ttk.Button(bar, text="选择 txt 文件", width=13, command=self._pick_names).pack(side="left")
-        # 选完之后这里显示文件名，用户一眼知道现在用的是哪个清单
-        ttk.Label(bar, textvariable=self.var_names_file, foreground=widgets.COLOR_INFO).pack(
-            side="left", padx=(10, 0)
-        )
         ttk.Label(bar, textvariable=self.var_names_stat, foreground=widgets.COLOR_MUTED).pack(
             side="left", padx=(8, 0)
         )
-        ttk.Label(
-            bar, text="也可直接粘贴，一行一个名字", foreground=widgets.COLOR_MUTED
-        ).pack(side="right")
 
-        self.editor = widgets.NamesEditor(right, on_scroll=self._on_names_scroll)
-        self.editor.grid(row=1, column=0, sticky="we")
+        # 左栏窄，文件名单独一行并截断，按钮那行才不会被长文件名挤变形
+        ttk.Label(
+            left, textvariable=self.var_names_file, foreground=widgets.COLOR_INFO, anchor="w"
+        ).grid(row=1, column=0, sticky="we")
+        ttk.Label(
+            left, text="也可直接粘贴，一行一个名字", foreground=widgets.COLOR_MUTED, anchor="w"
+        ).grid(row=2, column=0, sticky="we", pady=(0, 4))
+
+        self.editor = widgets.NamesEditor(left, on_scroll=self._on_names_scroll, height=12)
+        self.editor.grid(row=3, column=0, sticky="nsew")
 
         names = self.editor.txt_names
         names.bind("<KeyRelease>", lambda _e: self._on_names_changed())
