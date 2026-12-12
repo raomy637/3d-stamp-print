@@ -3,7 +3,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 
-foreach ($t in @('StampGuiShotV3', 'StampGuiProbeV3', 'StampSmokeV3', 'StampSmoke')) {
+foreach ($t in @('StampGuiShotV3', 'StampGuiProbeV3', 'StampGuiLayoutV3', 'StampExeGuiV3', 'StampSmokeV3', 'StampSmoke')) {
     schtasks /Delete /TN $t /F 2>$null | Out-Null
 }
 taskkill /IM StampGen.exe /F 2>$null | Out-Null
@@ -43,7 +43,20 @@ $targets = @(
     'D:\HA1\case_probe.log',
     'D:\HA1\pj1_case_gui.png',
     'D:\HA1\build2.log',
-    'D:\HA1\verify2.log'
+    'D:\HA1\verify2.log',
+    'D:\HA1\layout_names.txt',
+    'D:\HA1\layout_probe.cmd',
+    'D:\HA1\layout_probe.log',
+    'D:\HA1\pj1_layout_single.png',
+    'D:\HA1\pj1_layout_multi.png',
+    'D:\HA1\pj1_layout_back.png',
+    'D:\HA1\pj1_gui_layout_probe.py',
+    'D:\HA1\capture_win.py',
+    'D:\HA1\exe_gui.cmd',
+    'D:\HA1\exe_gui.log',
+    'D:\HA1\pj1_exe_gui.png',
+    'D:\HA1\step.log',
+    'D:\HA1\deploy.log'
 )
 foreach ($p in $targets) {
     if (Test-Path -LiteralPath $p) {
