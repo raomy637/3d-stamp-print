@@ -27,7 +27,7 @@
 | 本机配置 | `stampgen_config.json`、`all_in_one_config.json`（含本机绝对路径） | 是 |
 | 密钥与凭证 | `.env*`、`*.pem`、`*.key`、`id_rsa*`、token/password/cookie | 部分 |
 | 大文件 | 单个文件 > 5MB（OpenSCAD 便携包 43/224MB 各机自备） | 是 |
-| 备份 | `D:\opencode\3D-stamp-print-backups\`（仓库外，永不入库） | — |
+| 备份 | 仓库外临时备份（按需另建，用完即删，永不入库） | — |
 
 **内容红线**：即使文件路径合规，也不能出现真实客户姓名/邮箱/地址、真实订单号与客户对应关系、账号密码、API 令牌、私钥、内网 IP、本机用户目录路径（`C:\Users\...`）。文档里需要举例时用合成名称。
 
