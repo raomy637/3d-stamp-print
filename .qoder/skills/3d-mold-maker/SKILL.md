@@ -63,7 +63,7 @@ work/
    `workspace.py plan ...`（不写盘），把源→目标、镜像结论、冲突项列给你确认。
 2. **建目录并复制原图**：`workspace.py apply --plan <plan.json>`（只复制，不移动）；下一步带 `--apply` 时这步可省，run_batch 会自己做。
 3. **跑批**：`tools\run_batch.py --plan <plan.json> --apply --workers 8 --petal-workers 4`。
-   一条命令内完成：建模(8 并发)∥花瓣 PNG(4 并发) → 收件（**移动+改名**）→ 剖面反测（**每档抽检 1 件**）→ 阈值验收 → 记录图加前缀 → `_交付\` 硬链接 + zip → `INDEX.md`/`preview_all.png`/`timing.json`。
+   建模和花瓣生成后收件、抽检剖面并验收。全批通过才暂存独立交付副本、ZIP、INDEX、预览与耗时并发布。任一失败先看诊断，旧包不可当作本轮结果。
    实测 13 套 **约 120 秒**（旧流程顺序跑 10–12 分钟）。
 4. **看两样东西**：`INDEX.md`（逐件数值 + 分步耗时 + 失败项）与 `preview_all.png`；验收脚本给了 PASS 就不再逐张读预览图，**只在 FAIL 时看图**。
 5. **汇报**：只报实测值与 `timing.json` 的分步耗时；未实物打印/压泥写"未验证"。
@@ -76,7 +76,7 @@ work/
 - 可打印件带款式前缀：`打印模型\<item>_base.stl`、`<item>_cutter.stl`、`<item>_plate.stl`；切片器里不重名，不再叫 `base.stl`。
 - 记录图也带前缀：`_记录\<item>_preview.png`、`_记录\<item>_frame_check.png`、`_记录\<item>_cutter_profile_check.{png,json,csv}`（`run_batch` 收件后自动改名）；`report.json`、`MANIFEST.md`、`pipeline.log`、`lines.svg`、`art_potrace.svg` 保持在 `_记录\` 根部。
 - 中间放大图 `.*_scaled.png` 出完即删；`frame_check.png` 留原件（每套约 5.7MB）。
-- 平铺交付：`_交付\` 内硬链接（不占额外空间）+ `<订单号>_STL.zip`。
+- 平铺交付用 `_交付/` 中的独立副本和 `<订单号>_STL.zip`。已有生产结果的批次请新建版本。
 - 每步耗时写进 `timing.json` / `timing.md`，`stamp_pipeline.py` 的每行日志也带累计秒（`[  12.3s] …`）。
 
 ## 矢量化默认口径（A/B 后）

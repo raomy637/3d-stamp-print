@@ -1,7 +1,7 @@
 # 文字印章（英文名）路线
 
 > 适用于「英文名字印章」：一行或多行文字、压出来是凹字。
-> 引擎在 `text-stamp\`（stampgen 2.3.x，从 3D 打印电脑 `D:\HA1\PJ1` 迁入），
+> 引擎在 `text-stamp\`（stampgen 3.0.0，从 3D 打印电脑 `D:\HA1\PJ1` 迁入），
 > 入口是 `tools\text_stamp_batch.py`。**不要**用 `stamp_pipeline.py` 走文字：那条路是图案浮雕，不处理排版。
 
 ## 1. 开工前必须确认
@@ -12,7 +12,7 @@
 | 单号 / 日期 | — | 订单号 + `YYYYMMDD`，落到 `work\订单\<日期>\<单号>\` |
 | 行距 | **2.5mm** | 相邻两行**墨迹净空**，不是基线距；最小 2.0 |
 | 最多几行 | 不限 | `--max-lines 0` = 不限；用户说"最多两行"才传 2 |
-| 字体 | 项目内置默认字体 | **禁止擅自换字体**（家里自用，不涉及商用授权） |
+| 字体 | 沿用保存的配置，新配置默认 Arial | 商业订单需显式指定已核准的字体和字重，并检查日志记录的实际字体文件。禁止把 ELEGANT TYPEWRITER 作为商用默认项，[字体许可待核项](../../../../text-stamp/docs/guides/fonts.md#商用待核项) |
 
 默认排版口径（不要私自改）：字号固定 **6mm**、底座长按最宽行自动伸缩（上限 **60mm**）、
 底座宽 = 墨迹总高 + 0.1mm 向上取整 0.1、底座高 10mm、字面挤出 6mm、总高 16mm。
@@ -28,11 +28,11 @@
 
 ```powershell
 # 单批出件（推荐）
-.\text-stamp\.venv\Scripts\python.exe tools\text_stamp_batch.py ^
-    --names work\订单\20261208\62\names.txt --order 62 --date 20261208 --gap 2.5
+.\.venv\Scripts\python.exe tools\text_stamp_batch.py --names '清单.txt' --order '单号' --date 'YYYYMMDD' --gap 2.5
 ```
 
-- 必须用 `text-stamp\.venv`（要 fontTools / pillow）；主 `.\venv` 缺 fontTools 会直接报 ModuleNotFoundError。
+- `--help` 可直接从主环境查看。批处理发现当前环境缺少 Pillow 或 fontTools 时，会显示选中的解释器，并转交给 `text-stamp\.venv313` 或 `text-stamp\.venv` 中具备依赖的环境。
+- 图形界面从 `text-stamp\run.bat` 启动，同样会在这两个环境里选择具备 GUI 依赖的解释器。
 - 只看排版不出模型：`stampgen fit --names <txt> --line-gap 2.5`（表格带行数与分行结果）。
 - 改行距：`--gap 3.0`；关自动换行：`--no-wrap`；改上限：`--max-width 50`。
 - 手工跑引擎：`cd text-stamp` → `$env:PYTHONPATH='src'` → `.\.venv\Scripts\python.exe -m stampgen batch --names a.txt --outdir out --openscad ..\tools\openscad\openscad.exe`。
@@ -62,4 +62,3 @@ work\订单\<日期>\<单号>\
 
 - `|` 既不是字也不是空格，别在名字清单里当装饰符用。
 - 行距调大只让底座变宽（Y 向），底座长（X 向）不变；客户说"字变小了"通常是触发了压字距，看 `report.json` 的 `letter_spacing`。
-- 迁移来的 `text-stamp\AGENTS.md` 还写着旧 IP `192.168.68.44`，只当历史参考。

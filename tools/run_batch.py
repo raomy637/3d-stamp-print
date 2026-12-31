@@ -17,7 +17,7 @@
     <款式>/打印模型/<item>_base.stl   带前缀，直接进切片器
     <款式>/原始图/*_petals_*.png      6 张花瓣图
     <款式>/_记录/report.json 等       记录、SVG、pipeline.log、剖面反测
-    <订单根>/_交付/<item>_base.stl    平铺硬链接（不占额外空间）+ <订单号>_STL.zip
+    <订单根>/_交付/<item>_base.stl    已验收模型的独立副本+ <订单号>_STL.zip
 """
 from __future__ import annotations
 
@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -61,6 +62,12 @@ def now() -> str:
 
 def human(sec: float) -> str:
     return f"{sec:.1f}s" if sec < 60 else f"{sec / 60:.1f}min"
+
+
+class BatchFailure(RuntimeError):
+    def __init__(self, exit_code: int, message: str):
+        super().__init__(message)
+        self.exit_code = exit_code
 
 
 class Clock:
@@ -134,9 +141,10 @@ def run_pipeline(item: dict, base: Path, args) -> dict:
     p = subprocess.run(pipeline_argv(item, base, args), cwd=ROOT, env=ENV,
                        capture_output=True, text=True, errors="replace")
     sec = time.perf_counter() - t
-    log_path.write_text((p.stdout or "") + (p.stderr or ""), encoding="utf-8")
+    output = (p.stdout or "") + (p.stderr or "")
+    log_path.write_text(output, encoding="utf-8")
     return {"item": item["item"], "seconds": round(sec, 2), "ok": p.returncode == 0,
-            "log": str(log_path), "tail": (p.stdout or "")[-800:] if p.returncode else ""}
+            "log": str(log_path), "tail": output[-800:] if p.returncode else ""}
 
 
 # --------------------------------------------------------------------------- #
@@ -149,7 +157,7 @@ def run_petals(item: dict, base: Path, args) -> dict:
                         "--petals", str(args.petals), "--stem", item["item"]],
                        cwd=ROOT, env=ENV, capture_output=True, text=True, errors="replace")
     return {"item": item["item"], "seconds": round(time.perf_counter() - t, 2),
-            "ok": p.returncode == 0, "tail": (p.stdout or "")[-400:]}
+            "ok": p.returncode == 0, "tail": ((p.stdout or "") + (p.stderr or ""))[-400:]}
 
 
 # --------------------------------------------------------------------------- #
@@ -161,15 +169,13 @@ def collect_item(item: dict, base: Path, args) -> dict:
     models, records = [], []
     for kind in MODEL_KINDS:
         src = src_dir / f"{kind}.stl"
-        if not src.is_file():
-            continue
+        if not src.is_file() or src.stat().st_size == 0:
+            raise ValueError(f"缺少有效模型：{src}")
         dst = base / "打印模型" / f"{item['item']}_{kind}.stl"
         if dst.exists():
             raise RuntimeError(f"target already exists: {dst}")
         shutil.move(str(src), str(dst))
         models.append(dst.relative_to(base).as_posix())
-    if not models:
-        raise RuntimeError("no STL found to collect")
 
     # 记录本来就在 _记录/，只登记不复制
     for f in sorted((base / "_记录").rglob("*")):
@@ -218,7 +224,7 @@ def run_profile(item: dict, base: Path, args) -> dict:
                         "--csv", str(d / "cutter_profile_check.csv")],
                        cwd=ROOT, env=ENV, capture_output=True, text=True, errors="replace")
     return {"item": item["item"], "seconds": round(time.perf_counter() - t, 2),
-            "ok": p.returncode == 0, "tail": (p.stdout or "")[-400:]}
+            "ok": p.returncode == 0, "tail": ((p.stdout or "") + (p.stderr or ""))[-400:]}
 
 
 # --------------------------------------------------------------------------- #
@@ -249,6 +255,8 @@ def audit_item(item: dict, base: Path, petals: int = 17) -> dict:
         check(p.is_file(), f"缺 {kind}.stl")
         if p.is_file():
             meshes[kind] = trimesh.load(str(p), force="mesh")
+            if meshes[kind].is_empty:
+                raise ValueError(f"{kind}.stl 无有效网格")
     if len(meshes) == 3:
         check(all(bool(m.is_watertight) for m in meshes.values()), "STL 水密失败")
         check(len(meshes["plate"].split(only_watertight=False)) == 2, "合盘不是 2 个壳")
@@ -381,36 +389,70 @@ def prefix_records(items: list[dict], base_root: Path) -> dict:
 
 
 # --------------------------------------------------------------------------- #
-# 5. 交付物：硬链接平铺 + zip + INDEX
+# 5. 临时目录中准备独立副本，全部写完后才替换上次交付
 # --------------------------------------------------------------------------- #
-def build_delivery(items: list[dict], base_root: Path, args, clock: Clock) -> dict:
-    out = base_root / "_交付"
-    out.mkdir(exist_ok=True)
-    files, linked = [], 0
+def build_delivery(items: list[dict], stage: Path, zip_base: str | None) -> dict:
+    out = stage / "_交付"
+    out.mkdir()
+    files = []
     for item in items:
-        item_dir = Path(item["target_base"])
         for kind in MODEL_KINDS:
-            src = item_dir / "打印模型" / f"{item['item']}_{kind}.stl"
-            if not src.is_file():
-                continue
-            dst = out / src.name
-            if dst.exists():
-                dst.unlink()
-            try:
-                os.link(src, dst)          # 硬链接：不占额外空间
-                linked += 1
-            except OSError:
-                shutil.copy2(src, dst)
+            name = f"{item['item']}_{kind}.stl"
+            src = Path(item["target_base"]) / "打印模型" / name
+            if not src.is_file() or not src.stat().st_size:
+                raise ValueError(f"缺少有效模型：{src}")
+            dst = out / name
+            shutil.copy2(src, dst)
             files.append(dst)
-    if not args.no_zip and files:
-        # 单款式订单：批次根就是日期目录，zip 用订单号；多款式沿用目录名（= 订单号）
-        orders = {str(it.get("order")) for it in items if it.get("order")}
-        zip_base = args.zip_name or (orders.pop() if len(orders) == 1 else base_root.name)
-        zpath = base_root / f"{zip_base}_STL.zip"
-        with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as zf:
+    if zip_base is not None:
+        if not zip_base or Path(zip_base).name != zip_base:
+            raise ValueError("ZIP 名称必须是单个文件名")
+        with zipfile.ZipFile(stage / f"{zip_base}_STL.zip", "w", zipfile.ZIP_DEFLATED,
+                             compresslevel=6) as zf:
             for f in files:
                 zf.write(f, f.name)
-    return {"files": len(files), "hardlinks": linked}
+    return {"files": len(files), "hardlinks": 0}
+
+
+def publish(stage: Path, base_root: Path) -> None:
+    staged = list(stage.iterdir())
+    # 备份放在暂存树以外，回滚遇到文件锁等异常时也能保留原件。
+    backup = Path(tempfile.mkdtemp(prefix=".batch-backup-", dir=base_root))
+    saved, installed = [], []
+    try:
+        for src in staged:
+            dst = base_root / src.name
+            if dst.exists():
+                dst.rename(backup / src.name)
+                saved.append(dst)
+            src.rename(dst)
+            installed.append(dst)
+    except BaseException:
+        for dst in reversed(installed):
+            dst.rename(stage / dst.name)
+        for dst in reversed(saved):
+            (backup / dst.name).rename(dst)
+        backup.rmdir()
+        raise
+    shutil.rmtree(backup, ignore_errors=True)
+
+
+def check_fresh_inputs(items: list[dict]) -> None:
+    names, bases = set(), set()
+    for item in items:
+        name = item["item"]
+        base = Path(item["target_base"])
+        if not name or Path(name).name != name or name.casefold() in names or base.resolve() in bases:
+            raise ValueError(f"款式名或目标目录冲突：{name}")
+        names.add(name.casefold())
+        bases.add(base.resolve())
+        # workspace apply 创建空的记录和模型目录。有历史结果时沿用其新版本规则。
+        for directory in (base / "_记录", base / "打印模型"):
+            if directory.exists() and any(p.is_file() or p.is_symlink() for p in directory.rglob("*")):
+                raise ValueError(f"存在上轮结果，请为本批次创建新版本目录：{directory}")
+        originals = base / "原始图"
+        if (originals / "petal_crop_report.json").exists() or any(originals.glob("*_petals_*.png")):
+            raise ValueError(f"存在上轮花瓣结果，请为本批次创建新版本目录：{originals}")
 
 
 def build_index(items: list[dict], rows: list[dict], base_root: Path, plan: dict, clock: Clock,
@@ -536,6 +578,29 @@ def main() -> int:
             print(base.stdout, base.stderr)
             return 1
 
+    # 同一批次同一时间只允许一个生产者，防止另一轮结果混入本次验收。
+    lock = base_root / ".batch-running"
+    try:
+        with lock.open("x", encoding="utf-8") as handle:
+            handle.write(f"pid={os.getpid()} {now()}")
+    except FileExistsError:
+        print(f"批次已锁定：{lock}")
+        return 1
+    try:
+        check_fresh_inputs(items)
+        with tempfile.TemporaryDirectory(prefix=".batch-stage-", dir=base_root) as tmp:
+            return run_batch(items, base_root, plan, args, clock, Path(tmp))
+    except (Exception, SystemExit) as exc:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="batch-failure-",
+                                         suffix=".txt", dir=base_root, delete=False) as diagnostic:
+            diagnostic.write(f"{now()} {type(exc).__name__}: {exc}\n")
+        print(f"批次失败：{exc}\n诊断：{diagnostic.name}")
+        return exc.exit_code if isinstance(exc, BatchFailure) else 4
+    finally:
+        lock.unlink()
+
+
+def run_batch(items, base_root, plan, args, clock, stage) -> int:
     bases = {it["item"]: Path(it["target_base"]) for it in items}
     print(f"[1/5] 建模 {len(items)} 套（{args.workers} 并发）+ 花瓣"
           f"{'（跳过）' if args.no_petals else f'（{args.petal_workers} 并发）'}…")
@@ -560,11 +625,10 @@ def main() -> int:
                petal_items={k: v["seconds"] for k, v in pres.items()})
     bad = [r for r in res.values() if not r["ok"]]
     if bad:
-        for r in bad:
-            print(f"❌ {r['item']} 建模失败：{r['tail']}\n  日志 {r['log']}")
-        return 2
-    if any(not r["ok"] for r in pres.values()):
-        return 3
+        raise BatchFailure(2, "\n".join(f"{r['item']} 建模失败：{r['tail']} 日志 {r['log']}" for r in bad))
+    failed_petals = [r for r in pres.values() if not r["ok"]]
+    if failed_petals:
+        raise BatchFailure(3, "\n".join(f"{r['item']} 花瓣失败：{r['tail']}" for r in failed_petals))
 
     print("[2/5] 收件（移动+改名+写 manifest）…")
     t = time.perf_counter()
@@ -591,6 +655,11 @@ def main() -> int:
                 prres[r["item"]] = r
                 if not r["ok"]:
                     print(f"    {r['item']} FAIL {r['tail']}")
+        for name, result in prres.items():
+            if not result["ok"]:
+                raise ValueError(f"{name} 剖面反测失败：{result['tail']}")
+            if not (bases[name] / "_记录" / "cutter_profile_check.json").is_file():
+                raise ValueError(f"{name} 本次抽检缺少剖面反测结果")
         clock.mark("剖面反测", time.perf_counter() - t,
                    items={k: v["seconds"] for k, v in prres.items()})
 
@@ -598,15 +667,19 @@ def main() -> int:
     t = time.perf_counter()
     audit = [audit_item(it, bases[it["item"]], 0 if args.no_petals else args.petals) for it in items]
     clock.mark("验收", time.perf_counter() - t)
-    fails = [f for a in audit for f in a["fails"]]
+    fails = [f"{a['item']}：{reason}" for a in audit for reason in a["fails"]]
+    if fails:
+        raise ValueError("\n".join(fails))
 
     print("[5/5] 打包 + INDEX…")
     t = time.perf_counter()
     clock.time("记录改名", lambda: prefix_records(items, base_root))
-    delivery = build_delivery(items, base_root, args, clock)
+    orders = {str(it["order"]) for it in items if it.get("order")}
+    zip_base = args.zip_name or (orders.pop() if len(orders) == 1 else base_root.name)
+    delivery = build_delivery(items, stage, None if args.no_zip else zip_base)
     clock.mark("打包", time.perf_counter() - t, **delivery)
     t = time.perf_counter()
-    build_index(items, audit, base_root, plan, clock, audit, delivery)
+    build_index(items, audit, stage, plan, clock, audit, delivery)
     clock.mark("INDEX/预览汇总", time.perf_counter() - t)
 
     timing = {"batch": plan.get("batch"), "date": plan.get("date"), "generated_at": now(),
@@ -615,18 +688,17 @@ def main() -> int:
               "steps": clock.steps,
               "per_item_total": {it["item"]: round(
                   sum(s.get("items", {}).get(it["item"], 0) for s in clock.steps), 2) for it in items}}
-    (base_root / "timing.json").write_text(json.dumps(timing, ensure_ascii=False, indent=2), encoding="utf-8")
+    (stage / "timing.json").write_text(json.dumps(timing, ensure_ascii=False, indent=2), encoding="utf-8")
     md = ["| 步骤 | 耗时 |", "|---|---|"] + [
         (f"| {s['step']} | {human(s['seconds'])} |" if "items" not in s
          else f"| {s['step']} | {human(s['seconds'])}（{len(s['items'])} 件，最慢 {max(s['items'].values()):.1f}s）|")
         for s in clock.steps] + [f"| **合计** | **{human(clock.total)}** |"]
-    (base_root / "timing.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    (stage / "timing.md").write_text("\n".join(md) + "\n", encoding="utf-8")
 
-    print(f"\n总耗时 {human(clock.total)}　失败项 {len(fails)}")
-    for m in fails:
-        print("  ❌", m)
+    publish(stage, base_root)
+    print(f"\n总耗时 {human(clock.total)}　全部验收通过")
     print(f"INDEX: {base_root / 'INDEX.md'}")
-    return 0 if not fails else 4
+    return 0
 
 
 if __name__ == "__main__":

@@ -13,18 +13,25 @@ from pathlib import Path
 
 import numpy as np
 import trimesh
+from PIL import Image, ImageDraw
 
 REPO = Path(__file__).resolve().parent.parent
 PY = REPO / ".venv" / "Scripts" / "python.exe"
 PIPELINE = REPO / "src" / "stamp_pipeline.py"
-SRC = REPO / "inputs" / "bakers_framed.png"          # 带扇贝框的现成稿
 
 SIZE, RIM = 90.0, 8.0
 
 
 def _run(out_dir: Path) -> dict:
-    cmd = [str(PY), str(PIPELINE), "--input", str(SRC), "--out", str(out_dir),
-           "--size", f"{SIZE:g}", "--relief", "2.5", "--relief-mode", "raise",
+    src = out_dir.parent / "framed.png"
+    image = Image.new("L", (1200, 1200), 255)
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((50, 50, 1150, 1150), outline=0, width=40)
+    draw.rectangle((285, 365, 915, 835), outline=0, width=60)
+    draw.line((400, 705, 800, 495), fill=0, width=70)
+    image.save(src)
+    cmd = [str(PY), str(PIPELINE), "--input", str(src), "--out", str(out_dir),
+           "--thr", "128", "--size", f"{SIZE:g}", "--relief", "2.5", "--relief-mode", "raise",
            "--frame-mode", "ignore", "--round-rim", f"{RIM:g}",
            "--engine", "scad", "--no-preview", "--no-index",
            "--print-dir", str(out_dir / "print")]

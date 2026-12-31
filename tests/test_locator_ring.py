@@ -123,7 +123,8 @@ def main() -> int:
 
     from PIL import Image, ImageDraw
 
-    tmp = Path(tempfile.mkdtemp(prefix="locator_ring_"))
+    test_dir = tempfile.TemporaryDirectory(prefix="locator_ring_")
+    tmp = Path(test_dir.name)
     src = tmp / "frame.png"
     im = Image.new("L", (1200, 1200), 255)
     ImageDraw.Draw(im).rectangle([200, 200, 1000, 1000], outline=0, width=160)
@@ -133,7 +134,7 @@ def main() -> int:
     cmd = [str(py), str(REPO / "src" / "stamp_pipeline.py"),
            "--input", str(src), "--out", str(out), "--size", "90", "--thr", "128",
            "--locator-ring", "5", "--locator-h", "1.0", "--locator-clear-top", "3.0",
-           "--no-cutter"]
+           "--no-cutter", "--no-index", "--print-dir", str(tmp / "print")]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     rep_path = out / "report.json"
     if proc.returncode != 0 or not rep_path.is_file():
@@ -155,6 +156,7 @@ def main() -> int:
         if not rep.get("watertight"):
             fails.append("pipeline: 成品不水密")
 
+    test_dir.cleanup()
     for f in fails:
         print("FAIL:", f)
     print("PASS: 环体水密 euler=0・定位 3.0・默认盲坑 euler=2 体积闭式・"

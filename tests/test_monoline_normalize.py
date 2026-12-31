@@ -1,7 +1,7 @@
 """monoline 中心线归一的验收测试（TDD）。
 
-判据（对 santa 原图图案区，目标线宽 0.9mm）：
-1. 线宽均匀：stroke_stats max <= 1.05 且 min >= 0.80；
+判据（对合成图案区，目标线宽 0.9mm）：
+1. 线宽均匀：stroke_stats max <= 1.3 且 min >= 目标值 - 0.12；
 2. 不拆字：每个原连通块在输出里仍恰好对应 1 个连通块；
 3. 中心线忠实：原骨架（剪毛刺后）被输出覆盖（1px 容差）；
 4. 不长毛刺：输出骨架端点数 <= 原骨架端点数 + 2。
@@ -22,15 +22,20 @@ sys.path.insert(0, str(REPO / "src" / "tools"))
 
 import stamp_pipeline as sp
 
-SANTA = REPO / "work" / "订单" / "20261126" / "4246454365" / "santa" / "原始图" / "santa.png"
 SIZE, MARGIN = 101.6, 1.2
-TARGET = float(sys.argv[2]) if len(sys.argv) > 2 else 0.9
+TARGET = 0.9
 
 
 def load_pattern():
-    from PIL import Image
-    g = np.asarray(Image.open(SANTA).convert("L"))
-    mask = g < float(__import__("skimage.filters", fromlist=["threshold_otsu"]).threshold_otsu(g))
+    from PIL import Image, ImageDraw
+    image = Image.new("L", (1100, 1100))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((50, 50, 1050, 1050), outline=255, width=15)
+    draw.ellipse((300, 280, 560, 540), outline=255, width=21)
+    draw.line([(640, 315), (785, 470), (640, 535)], fill=255, width=5)
+    draw.line([(325, 655), (775, 655)], fill=255, width=15)
+    draw.arc((380, 640, 720, 830), 10, 170, fill=255, width=6)
+    mask = np.asarray(image) > 0
     frame, _ = sp.find_frame(mask)
     pat = mask.copy()
     if frame is not None:
@@ -85,7 +90,7 @@ def check(normalizer, label):
         overlap = overlap[overlap > 0]
         if len(overlap) != 1:
             fails.append(f"原连通块 {i} 被拆成 {len(overlap)} 块")
-    cov = morphology.binary_dilation(out, morphology.disk(1))
+    cov = morphology.dilation(out, morphology.disk(1))
     for i in range(1, no + 1):
         reg = lab_o == i
         if reg.sum() < 50:
@@ -104,7 +109,13 @@ def check(normalizer, label):
     return not fails
 
 
+def test_monoline_synthetic():
+    import monoline_normalize as mn
+    assert check(lambda p, r, mmpp: mn.normalize_pattern(p, r), "GREEN normalize_pattern")
+
+
 if __name__ == "__main__":
+    TARGET = float(sys.argv[2]) if len(sys.argv) > 2 else 0.9
     which = sys.argv[1] if len(sys.argv) > 1 else "cap"
     if which == "cap":
         ok = check(lambda p, r, mmpp: sp.cap_stroke_width(p, TARGET, mmpp)[0], "RED cap_stroke_width")

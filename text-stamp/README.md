@@ -17,7 +17,11 @@
 
 ## 快速开始
 
-`python -m stampgen` 要求包可导入。**首次使用先装一次**（推荐可编辑安装）：
+双击 `run.bat` 启动 GUI。脚本从当前目录优先查找 `.venv313`，再查找 `.venv`，选择已具备 Python、Tk、Pillow 和 fontTools 的环境。`run.bat --help` 在控制台显示 GUI 参数。
+
+直接运行 `python -m stampgen` 时，需让 Python 找到包。下列命令以 `.venv313` 为例，若已有环境为 `.venv`，换用该目录中的解释器。
+
+`python -m stampgen` 可用可编辑安装：
 
 ```bat
 .venv313\Scripts\python.exe -m pip install -e ".[gui,dev]"
@@ -39,6 +43,8 @@ run.bat
 :: 想统一大写 + 略微加粗
 .venv313\Scripts\python.exe -m stampgen batch --names data\names\names1026.txt --size 6 --case upper --weight 0.08
 ```
+
+从主仓库根目录按订单出件，运行 `.\.venv\Scripts\python.exe tools\text_stamp_batch.py --help`。批处理开始时如果缺少 Pillow 或 fontTools，会显示所选解释器并转交给 `text-stamp` 内可用的环境。
 
 图形界面操作顺序：填印章几何 → 选字体/字号/加粗/大小写（预览条即时可见）→
 选名字 txt 或直接粘贴 → 选输出目录 → 开始生成。
@@ -110,7 +116,7 @@ run.bat
 
 | 限制 | 说明 | 怎么办 |
 |---|---|---|
-| **字体许可** | `ELEGANT TYPEWRITER` 声明仅限非商业使用 | 商业销售印章需联系作者买授权；或改用 Apache 2.0 的 Special Elite 系列 |
+| **字体许可** | `ELEGANT TYPEWRITER` 声明仅限非商业使用 | 禁用作商用默认项。商业订单核对实际字体文件和授权，见 [字体与字符等距](docs/guides/fonts.md#商用待核项) |
 | **只支持 ASCII** | 字体没有中文字形，中文名会被判「缺字」跳过 | 用拼音/英文名；换带中文字形的字体也可，但要先确认字形完整 |
 | **依赖 OpenSCAD 2021.01** | 尺寸模型是在这个版本上标定的（`size` 的 4/3 换算、CGAL 行为） | 换版本后建议先跑一次 `stampgen-cli.exe fit --names 清单.txt` 核对尺寸 |
 | **逐名底座宽度** | 装不下的名字底座会变宽，一批印章截面可能 6.6 / 7.2 混排 | 取消勾选「装不下时加宽底座」就退回缩字号；或把默认底座调到最大需求值 |
@@ -172,7 +178,7 @@ data/ dist/ build/ OpenSCAD/ .venv313/ .cache/   数据与产物，不入库
 .venv313\Scripts\python.exe -m pytest --ignore=tests/test_e2e.py
 
 :: 打包后的产物回归（8 项：体积、字体枚举、拟合、自检、批量生成、tkdnd、图标）
-.venv313\Scripts\python.exe tools\verify_build.py --dist dist\v2.2.8
+.venv313\Scripts\python.exe tools\verify_build.py --dist dist\v3.0.0
 ```
 
 ## 延伸阅读

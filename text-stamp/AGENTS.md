@@ -1,19 +1,20 @@
 # AGENTS.md — stampgen 项目入口
 
 > **唯一入口，只做路由。不要一次读完所有文档**：本文件（≤120 行）→ `README.md`（索引）→ `docs/guides/*.md`（细节）。
-> 运行环境：`3dprint`（DESKTOP-E72MK8D / 192.168.68.44）→ `D:\HA1\PJ1`，Windows。
-> git 用便携版 `D:\Tools\PortableGit\cmd\git.exe`（2026-11-06 装，已进用户 PATH）。
+> 旧打印电脑及便携 Git 的记录见 [运维指南](docs/guides/ops.md)。
 
 ## 这是什么
 
-把客户名字批量转成可 3D 打印的印章 STL。Python 3.13（`.venv313`）+ OpenSCAD 2021.01，
+把客户名字批量转成可 3D 打印的印章 STL。Python 3.10+ 与 OpenSCAD 2021.01，
 单机 Windows 工具：GUI 给业务同事用，CLI 给脚本用。
 
-- **版本唯一事实来源**：`pyproject.toml` 与 `src/stampgen/__init__.py`（当前 **2.2.8**）
+- **版本唯一事实来源**是 `pyproject.toml` 与 `src/stampgen/__init__.py`（当前 **3.0.0**）
 - 发版时四处同步：上述两个文件 + `README.md` 第 3 行 + `CHANGELOG.md` 新条目 + `dist/vX.Y.Z/`
 - 打包产物：`dist/vX.Y.Z/`，含 `StampGen.exe`（界面）、`stampgen-cli.exe`（命令行）、便携 `OpenSCAD\`
 
 ## 30 秒跑起来
+
+`run.bat` 优先使用已具备 GUI 依赖的 `.venv313` 或 `.venv`。以下命令以 `.venv313` 为例，本机如使用 `.venv`，更换解释器路径。
 
 ```bat
 :: 首次：装依赖（python -m stampgen 需要包可导入）
@@ -86,7 +87,7 @@ data/ dist/ build/ OpenSCAD/ .venv313/   数据与产物，不入库
 .venv313\Scripts\python.exe tools\build.py --zip
 
 :: 产物回归（换成当次版本目录）
-.venv313\Scripts\python.exe tools\verify_build.py --dist dist\v2.2.8
+.venv313\Scripts\python.exe tools\verify_build.py --dist dist\v3.0.0
 
 :: 版本控制（git 在 PATH 里；中文提交信息用 -F 文件更稳）
 git status --short
@@ -97,5 +98,5 @@ git commit -F 说明.txt
 ## 不要做
 
 - 不要把 `data/` `dist/` `build/` `OpenSCAD/` `.venv313/` `.cache/` 提交进版本库
-- 不要动 `fonts/ELEGANT_TYPEWRITER_LICENSE.txt` 的授权声明 —— 该字体**仅限非商业使用**
+- 保留 `fonts/ELEGANT_TYPEWRITER_LICENSE.txt` 的授权声明。该字体仅限非商业使用，禁止作为商用默认项。商用待核项见 [字体指南](docs/guides/fonts.md#商用待核项)
 - 不要在没跑受影响测试的情况下宣称完成

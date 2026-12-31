@@ -1,6 +1,6 @@
 """位图 → SVG（线宽封顶 + 花瓣等径）验收测试（TDD）。
 
-判据（house 原图，cap = 1.0mm）：
+判据（程序生成的花瓣线稿，cap = 1.0mm）：
 1. 线宽封顶：输出每个连通块骨架中位线宽 <= cap + 0.15mm；
 2. 不增粗：任何块不得比它在源稿里的线宽更粗（<= 源中位 + 0.15mm）；
 3. 不丢块：输出连通块数 >= 源块数 90%；
@@ -12,12 +12,14 @@
   python tests/test_raster_to_svg.py        # 正式：cap=1.0 → 全 PASS
 """
 import json
+import math
+import tempfile
 import subprocess
 import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage as ndi
 from skimage import filters, morphology
 
@@ -28,15 +30,27 @@ sys.path.insert(0, str(REPO / "src" / "tools"))
 import stamp_pipeline as sp
 from monoline_normalize import prune_spurs
 
-SRC = REPO / "work" / "订单" / "20261126" / "4246454365" / "house" / "原始图" / "house.png"
-OUT = REPO / "work" / "_实验" / "raster2svg"
-PY = str(REPO / ".venv" / "Scripts" / "python.exe") if (REPO / ".venv").exists() else sys.executable
+PY = sys.executable
 SIZE, MARGIN, PX = 101.6, 1.2, 2000
-MODE = sys.argv[1] if len(sys.argv) > 1 else "green"
-# 产品口径：线宽上限（判据不随参数漂移）：python tests/test_raster_to_svg.py green 0.8
-SPEC = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
-CAP = 3.0 if MODE == "red" else SPEC
-TAG = "red" if MODE == "red" else f"cap{SPEC:g}"
+MODE, SPEC, CAP, TAG = "green", 1.0, 1.0, "cap1"
+
+
+def make_fixture(path):
+    """生成独立的、含不同线宽与花瓣框的合成线稿。"""
+    image = Image.new("L", (1000, 1000), 255)
+    draw = ImageDraw.Draw(image)
+    points = []
+    for i in range(1440):
+        angle = 2 * math.pi * i / 1440
+        radius = 410 + 24 * math.cos(12 * angle)
+        points.append((round(500 + radius * math.cos(angle)),
+                       round(500 + radius * math.sin(angle))))
+    draw.line(points + [points[0]], fill=0, width=14, joint="curve")
+    for index, width in enumerate((6, 6, 6, 18, 20, 22)):
+        y = 300 + index * 75
+        draw.line((340, y, 660, y), fill=0, width=width)
+    image.save(path)
+
 
 FAILS = []
 
@@ -80,8 +94,7 @@ def widths(mask, mmpp):
     return out, n
 
 
-def main():
-    OUT.mkdir(parents=True, exist_ok=True)
+def run_case():
     svg = OUT / f"house_{TAG}.svg"
     png = OUT / f"house_{TAG}.png"
     rep = OUT / f"house_{TAG}.json"
@@ -187,6 +200,23 @@ def finish():
         sys.exit(1)
     print("结果：PASS 5/5")
     sys.exit(0)
+
+
+def main():
+    global SRC, OUT, MODE, SPEC, CAP, TAG
+    MODE = sys.argv[1] if len(sys.argv) > 1 else "green"
+    SPEC = float(sys.argv[2]) if len(sys.argv) > 2 else 1.0
+    CAP = 3.0 if MODE == "red" else SPEC
+    TAG = "red" if MODE == "red" else f"cap{SPEC:g}"
+    with tempfile.TemporaryDirectory(prefix="raster_to_svg_") as directory:
+        OUT = Path(directory)
+        SRC = OUT / "fixture.png"
+        make_fixture(SRC)
+        run_case()
+
+
+def test_synthetic_raster():
+    subprocess.run([sys.executable, str(Path(__file__).resolve())], check=True)
 
 
 if __name__ == "__main__":

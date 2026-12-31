@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -33,20 +34,49 @@ import tempfile
 import time
 import zipfile
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 TEXT_STAMP = ROOT / "text-stamp"
-sys.path.insert(0, str(TEXT_STAMP / "src"))
-
-from PIL import Image  # noqa: E402
-
-from stampgen import batch, validate  # noqa: E402
-from stampgen.config import load_config  # noqa: E402
-from stampgen.fonts import FontLibrary  # noqa: E402
 
 OPENSCAD_EXE = ROOT / "tools" / "openscad" / "openscad.exe"
 TEMPLATE = TEXT_STAMP / "scad" / "stamp_template.scad"
+BATCH_FORWARDED = "STAMPGEN_BATCH_FORWARDED"
+
+
+def _run_with_text_stamp_venv(argv: list[str]) -> int:
+    if sys.platform == "win32" and BATCH_FORWARDED not in os.environ:
+        for directory in (".venv313", ".venv"):
+            python = TEXT_STAMP / directory / "Scripts" / "python.exe"
+            if not python.is_file() or python.resolve() == Path(sys.executable).resolve():
+                continue
+            try:
+                probe = subprocess.run(
+                    [
+                        str(python), "-I", "-B", "-c",
+                        "import sys, PIL.Image, fontTools.ttLib; sys.exit(sys.version_info < (3, 10))",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if probe.returncode:
+                continue
+            print(f"当前环境缺少文字印章依赖，改用 {python}", file=sys.stderr, flush=True)
+            return subprocess.run(
+                [str(python), "-I", "-B", "-X", "utf8", str(Path(__file__).resolve()), *argv],
+                env={**os.environ, BATCH_FORWARDED: "1"},
+            ).returncode
+
+    print(
+        "文字印章批处理需要 Pillow 和 fontTools。请使用已安装这两项依赖的 Python，"
+        "或检查 text-stamp 中的 .venv313 / .venv。",
+        file=sys.stderr,
+    )
+    return 1
 
 
 def _read_names(path: Path) -> list[str]:
@@ -64,6 +94,8 @@ def _render_preview(stl: Path, png: Path) -> None:
     必须在中转的纯 ASCII 临时目录里渲染：OpenSCAD 2021.01 读不了带中文的
     import 路径（订单目录里有「订单」「打印模型」），会静默画出一张白图。
     """
+    from PIL import Image
+
     with tempfile.TemporaryDirectory(prefix="stampgen_prev_") as tmp:
         tmpdir = Path(tmp)
         # STL 也要先复制成 ASCII 名：只有「不读中文路径」这一条，scad 名字干净不够
@@ -94,6 +126,8 @@ def _sheet(images: list[Path], out: Path, cols: int = 2) -> None:
     """把每个名字的预览拼成一张总览图，翻订单时一眼看全。"""
     if not images:
         return
+    from PIL import Image
+
     thumbs = [Image.open(p) for p in images]
     width = max(im.width for im in thumbs)
     height = max(im.height for im in thumbs)
@@ -121,6 +155,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--style", default=None, help="字体样式")
     ap.add_argument("--workers", type=int, default=4, help="并发渲染数")
     args = ap.parse_args(argv)
+
+    sys.path.insert(0, str(TEXT_STAMP / "src"))
+    try:
+        import_module("PIL.Image")
+        from stampgen import batch, validate
+        from stampgen.config import load_config
+        from stampgen.fonts import FontLibrary
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"PIL", "fontTools"}:
+            raise
+        return _run_with_text_stamp_venv(sys.argv[1:] if argv is None else argv)
 
     names_path = Path(args.names)
     if not names_path.is_absolute():
