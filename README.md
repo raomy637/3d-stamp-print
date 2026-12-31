@@ -20,7 +20,7 @@ python src\stamp_pipeline.py --input inputs\bakers_framed.png --out out\bakers_c
 
 ## 版本与备份
 
-仓库为公开仓库 [raomy637/3d-stamp-print](https://github.com/raomy637/3d-stamp-print)。2026-12-31 已从全部历史中移除 `out/`、`print/`、`inputs/`（旧历史镜像在仓库外 `D:\opencode\3D-stamp-print-backups\20261231-before-history-clean.git`）。什么能推、什么不能推见 [docs/push-policy.md](docs/push-policy.md)：按明确路径暂存、核对 `git diff --cached --name-only`，提交前跑 `python tools\check_pushable.py --staged`，只推 `main`。
+仓库为公开仓库 [raomy637/3d-stamp-print](https://github.com/raomy637/3d-stamp-print)。2026-12-31 已从全部历史中移除 `out/`、`print/`、`inputs/`（旧历史备份已删除，仓库与备份镜像都不再保留旧历史副本）。什么能推、什么不能推见 [docs/push-policy.md](docs/push-policy.md)：按明确路径暂存、核对 `git diff --cached --name-only`，提交前跑 `python tools\check_pushable.py --staged`，只推 `main`。
 
 新订单与样件留在 `work/`，原始资料按清单独立备份到仓库外（见 [docs/phase1.md](docs/phase1.md)）。批次生产使用新的版本目录；遇到报错先读 `batch-failure-*.txt` 与单件记录，只有全批验收通过后才更新交付。
 

@@ -63,4 +63,4 @@ git push origin main
 
 1. 立即停止推送，保留现场；把仓库临时转私有。
 2. 联系 GitHub 支持清理缓存/孤立对象；把相关密码/令牌改掉。
-3. 用 `git filter-repo` 从历史移除，`--force-with-lease` 推送后通知所有克隆者重新克隆。流程参照 2026-12-31 的旧历史清理记录（`docs/phase1.md` 与仓库外备份镜像）。
+3. 用 `git filter-repo` 从历史移除，`--force-with-lease` 推送后通知所有克隆者重新克隆。流程参照 2026-12-31 的旧历史清理记录（`docs/phase1.md`）。
