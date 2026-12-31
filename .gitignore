@@ -63,3 +63,25 @@ print/jobs/run/
 # text-stamp：子项目运行期产物与 agent 记忆
 text-stamp/.workbuddy-ai/
 text-stamp/letter_blocks/out/
+
+# 私有原稿、交付和浏览器运行资料。已跟踪的历史文件仍需逐项审查。
+/inputs/
+/out/
+/print/
+_交付/
+*_STL.zip
+_edge*/
+_chrome*/
+_es_*/
+_e_*/
+**/Local State
+**/Default/Network/Cookies*
+**/Default/Login Data*
+**/Default/History*
+.pytest_cache/
+
+# 密钥与本机凭证不入库
+.env
+.env.*
+*.pem
+*.key
