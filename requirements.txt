@@ -1,0 +1,20 @@
+# 3D-stamp-print 根项目 Python 依赖（图案印章 / 切模 / 平板件）
+# 实测环境：Windows x64 + Python 3.14.3（代码要求 >= 3.10）
+# 安装：python -m venv .venv  →  .venv\Scripts\python.exe -m pip install -r requirements.txt
+# 完整环境（含 OpenSCAD / potrace / text-stamp）见 guides/setup.md
+
+numpy==2.5.5
+pillow==13.0.0
+scipy==1.18.1
+scikit-image==0.26.0
+shapely==2.2.0
+trimesh==5.2.2
+mapbox-earcut==2.1.0
+manifold3d==3.5.5
+
+# 测试（跑 tests/ 时需要）
+pytest==9.2.0
+
+# 可选：只有 src/tools 下 4 个诊断预览脚本（check_fit / preview_handle_batch /
+# preview_handle_styles / shape_floor）用到，流水线主流程不需要
+# matplotlib
